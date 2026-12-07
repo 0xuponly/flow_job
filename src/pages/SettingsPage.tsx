@@ -28,24 +28,26 @@ import { reportFailure } from '../notifications/record'
 //   model page ("only available for use with agentic harnesses"), which
 //   surfaces as a 403 from a plain API call. That killed the whole
 //   Thinking Machines line.
-// - `endpoint.status != 0`. -5 is "Down" (the Nemotron omni model, the
-//   "fetch failed" entry in the log); -2 is degraded.
+// - `endpoint.status != 0`. -5 is "Down" (the Nemotron omni model was
+//   once this, the "fetch failed" entry in the log); -2 is degraded.
 // - Rerank/embedding endpoints, which 400 on /chat/completions.
+// - Aliases like `~recursive/flint-latest`, which resolve to a model
+//   already listed and would silently double that vendor's weight.
 //
-// Kept deliberately spread across ~7 distinct endpoint providers. One
-// provider's 429 storm should not be able to starve the whole rotation,
-// which is what happened when the pool was nearly all one vendor.
+// Kept deliberately spread across every endpoint provider the free tier
+// has. One provider's 429 storm should not be able to starve the whole
+// rotation, which is what happened when the pool was nearly all one
+// vendor.
 export const PRESETS: { name: string; desc: string; model: Omit<ApiModelConfig, 'id'> }[] = [
   { name: 'Gemma 4 26B A4B Free', desc: 'via OpenRouter (needs API key)', model: { name: 'Gemma 4 26B A4B', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'google/gemma-4-26b-a4b-it:free' } },
   { name: 'Gemma 4 31B IT Free', desc: 'via OpenRouter (needs API key)', model: { name: 'Gemma 4 31B IT', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'google/gemma-4-31b-it:free' } },
-  { name: 'Nemotron 3 Super Free', desc: 'via OpenRouter (needs API key)', model: { name: 'Nemotron 3 Super', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'nvidia/nemotron-3-super-120b-a12b:free' } },
+  { name: 'Nemotron 3 Nano Omni Free', desc: 'via OpenRouter (needs API key)', model: { name: 'Nemotron 3 Nano Omni', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free' } },
   { name: 'Nemotron 3 Ultra Free', desc: 'via OpenRouter (needs API key)', model: { name: 'Nemotron 3 Ultra', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'nvidia/nemotron-3-ultra-550b-a55b:free' } },
-  { name: 'Laguna XS 2.1 Free', desc: 'via OpenRouter (needs API key)', model: { name: 'Laguna XS 2.1', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'poolside/laguna-xs-2.1:free' } },
-  { name: 'Laguna S 2.1 Free', desc: 'via OpenRouter (needs API key)', model: { name: 'Laguna S 2.1', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'poolside/laguna-s-2.1:free' } },
-  { name: 'North Mini Code Free', desc: 'via OpenRouter (needs API key)', model: { name: 'North Mini Code', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'cohere/north-mini-code:free' } },
-  { name: 'Qwen3.8 27B Free', desc: 'via OpenRouter (needs API key)', model: { name: 'Qwen3.8 27B', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'qwen/qwen3.8-27b:free' } },
-  { name: 'LFM2.5 2.6B Free', desc: 'via OpenRouter (needs API key)', model: { name: 'LFM2.5 2.6B', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'liquid/lfm-2.5-2.6b:free' } },
-  { name: 'Dots 3 Note Free', desc: 'via OpenRouter (needs API key)', model: { name: 'Dots 3 Note', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'dots-studio/dots-3-note-preview:free' } }
+  { name: 'Nemotron 3.5 Lightning Free', desc: 'via OpenRouter (needs API key)', model: { name: 'Nemotron 3.5 Lightning', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'nvidia/nemotron-3.5-lightning:free' } },
+  { name: 'Nemotron 3.5 Super VL Free', desc: 'via OpenRouter (needs API key)', model: { name: 'Nemotron 3.5 Super VL', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'nvidia/nemotron-3.5-super-vl:free' } },
+  { name: 'LFM3 1.7B Free', desc: 'via OpenRouter (needs API key)', model: { name: 'LFM3 1.7B', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'liquid/lfm-3-1.7b:free' } },
+  { name: 'Particle-1 Free', desc: 'via OpenRouter (needs API key)', model: { name: 'Particle-1', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'particle-ai/particle-1:free' } },
+  { name: 'Flint 1.1 Free', desc: 'via OpenRouter (needs API key)', model: { name: 'Flint 1.1', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'recursive/flint-v1.1:free' } }
 ]
 
 type Tab = 'profile' | 'models' | 'boards' | 'companies' | 'scan' | 'autoqueue' | 'data'

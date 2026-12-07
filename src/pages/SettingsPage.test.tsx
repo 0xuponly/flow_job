@@ -74,8 +74,9 @@ describe('SettingsPage PRESETS', () => {
   })
 
   it('spreads presets across several vendors so no single 429 storm is fatal', () => {
-    // 10 presets over 7 vendor namespaces today. A floor of 5 means the list
-    // can never quietly regress to "nearly all one vendor" again.
+    // 9 presets over 5 vendor namespaces today (the free tier itself only
+    // spans 5 namespaces). A floor of 5 means the list can never quietly
+    // regress to "nearly all one vendor" again.
     expect(vendors.size).toBeGreaterThanOrEqual(5)
   })
 
