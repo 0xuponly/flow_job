@@ -115,22 +115,118 @@ describe('buildPdfHtml', () => {
     expect(html).not.toMatch(/display:\s*grid/)
   })
 
-  it('auto-culls a CV that exceeds one-page ceilings', () => {
+  it('does not cull CV content at export time', () => {
     const exp = (n: number) => `Company ${n}\tCity, ST\nRole ${n}\tJan 2024 – Present\n- bullet\n`
     const oversized = `Name\nemail\n\nEXPERIENCE\n${exp(1)}${exp(2)}${exp(3)}${exp(4)}${exp(5)}${exp(6)}\n`
     const html = buildPdfHtml(oversized, 'cv', null, 1)
-    expect(html).toMatch(/Role 1/)
-    expect(html).toMatch(/Role 4/)
-    expect(html).not.toMatch(/Role 5/)
-    expect(html).not.toMatch(/Role 6/)
+    // The downloaded file is the document, not a trimmed copy of it.
+    // Fitting the page is the shrink-to-fit loop's job in main.ts.
+    expect(html).toMatch(/Role 6/)
   })
 
-  it('auto-culls a cover letter that exceeds 4 paragraphs', () => {
+  it('does not cull cover letter paragraphs at export time', () => {
     const oversized = 'A.\n\nB.\n\nC.\n\nD.\n\nE.\n\nF.'
     const html = buildPdfHtml(oversized, 'cover_letter', null, 1)
-    expect(html).toMatch(/>A\./)
-    expect(html).toMatch(/>D\./)
-    expect(html).not.toMatch(/>E\./)
-    expect(html).not.toMatch(/>F\./)
+    expect(html).toMatch(/>E\./)
+    expect(html).toMatch(/>F\./)
+  })
+
+  it('keeps every line of the skills section intact', () => {
+    const html = buildPdfHtml(downloadedCvContent(), 'cv', null, 1)
+    expect(html).toContain('Technical: SQL, Python, VBA, Data Analysis, Business Strategy, Agentic AI, Automation')
+    expect(html).toContain('Language: English')
+    expect(html).toContain('Interests: Reading, Fitness')
+  })
+
+  it('does not bullet the structural lines of an experience entry', () => {
+    const html = buildPdfHtml(downloadedCvContent(), 'cv', null, 1)
+    for (const line of ['2022 to present', 'Derivatives Trader', 'S.D. Capital - Toronto, Canada']) {
+      expect(html).not.toMatch(
+        new RegExp(`<span class="bullet-marker">• </span>${line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`)
+      )
+    }
+  })
+
+  it('puts the job title above the organization and right-aligns the years', () => {
+    const html = buildPdfHtml(downloadedCvContent(), 'cv', null, 1)
+    const titleAt = html.indexOf('Derivatives Trader')
+    const orgAt = html.indexOf('S.D. Capital - Toronto, Canada')
+    expect(titleAt).toBeGreaterThan(-1)
+    expect(orgAt).toBeGreaterThan(titleAt)
+    expect(html).toMatch(
+      /<div class="split-line"><span class="left">S\.D\. Capital - Toronto, Canada<\/span><span class="right">2022 to present<\/span><\/div>/
+    )
+    expect(html).toMatch(
+      /<div class="split-line"><span class="left">TELUS Business Solutions - Toronto, Canada<\/span><span class="right">2019 to 2022<\/span><\/div>/
+    )
+  })
+
+  it('bullets accomplishment lines that do not start with a listed verb', () => {
+    const html = buildPdfHtml(downloadedCvContent(), 'cv', null, 1)
+    for (const line of [
+      'Assisted in identifying over 100 consumer-focused startups across eight industries.',
+      'Supported financial analysis by scrutinizing revenue growth drivers.',
+      'Aided in comparing budgeted versus actual figures using DCF models.'
+    ]) {
+      expect(html).toContain(`<span class="bullet-marker">• </span>${line}`)
+      expect(html).not.toContain(`<div class="entry-title">${line}</div>`)
+    }
+  })
+
+  it('keeps every entry line above its bullets', () => {
+    const html = buildPdfHtml(downloadedCvContent(), 'cv', null, 1)
+    const orgAt = html.indexOf('S.H. Consulting - Calgary, Canada')
+    const firstBulletAt = html.indexOf('Assisted in identifying over 100 consumer-focused startups')
+    expect(orgAt).toBeGreaterThan(-1)
+    expect(firstBulletAt).toBeGreaterThan(orgAt)
+  })
+
+  it('does not bold lines in the leadership section', () => {
+    const html = buildPdfHtml(downloadedCvContent(), 'cv', null, 1)
+    const section = html.slice(html.indexOf('LEADERSHIP'))
+    expect(section).toContain('CFA Level 1')
+    expect(section).not.toMatch(/<div class="entry-title">CFA Level 1<\/div>/)
+    expect(section).not.toMatch(/<span class="left">[^<]*<\/span>/)
   })
 })
+
+// Reconstructed from the text layer of a CV downloaded through
+// documents:exportPdf: base-CV-style content with year-only ranges, no
+// TAB separators, and a full Skills & Interests section.
+function downloadedCvContent() {
+  return [
+    'IRFAN IBRAHIM',
+    'irfansibrahim9@gmail.com | +1(587)718-7869 | Toronto, Canada M3C 0J5',
+    '',
+    'EDUCATION',
+    'University of Alberta, Alberta School of Business\tEdmonton, Canada',
+    'Bachelor of Commerce: Finance\t2018',
+    '',
+    'EXPERIENCE',
+    '2022 to present',
+    'Derivatives Trader',
+    'S.D. Capital - Toronto, Canada',
+    'Identified and executed trades across cryptocurrencies, equities, metals, and commodities.',
+    'Employed price-action, orderflow, and narrative analysis to identify and execute +EV trade opportunities.',
+    '',
+    '2019 to 2022',
+    'Financial Analyst II, Business Strategy Development (FP&A)',
+    'TELUS Business Solutions - Toronto, Canada',
+    'Managed ETL processes for financial & customer data using SQL, Python, and VBA.',
+    '',
+    '2017 to 2017',
+    'Junior Investment Research Analyst',
+    'S.H. Consulting - Calgary, Canada',
+    'Assisted in identifying over 100 consumer-focused startups across eight industries.',
+    'Supported financial analysis by scrutinizing revenue growth drivers.',
+    'Aided in comparing budgeted versus actual figures using DCF models.',
+    '',
+    'LEADERSHIP & ACTIVITIES',
+    'CFA Level 1',
+    '',
+    'SKILLS & INTERESTS',
+    'Technical: SQL, Python, VBA, Data Analysis, Business Strategy, Agentic AI, Automation',
+    'Language: English',
+    'Interests: Reading, Fitness',
+  ].join('\n')
+}

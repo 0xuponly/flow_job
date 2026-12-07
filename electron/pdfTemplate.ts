@@ -1,6 +1,3 @@
-import { enforceAllCvCeilings, enforceParagraphCeilings } from '../src/documentRules'
-import * as db from './database'
-
 const sectionHeaders = new Set([
   'professional summary', 'summary', 'profile',
   'core competencies', 'competencies', 'skills', 'qualifications', 'technical skills',
@@ -31,7 +28,33 @@ function esc(s: string) {
 }
 
 const bulletVerbs = /^(accomplished|achieved|led|managed|developed|created|implemented|designed|built|launched|delivered|improved|reduced|increased|generated|established|negotiated|coordinated|directed|spearheaded|introduced|optimized|transformed|piloted|engineered|produced|executed|authored|published|presented|mentored|trained|recruited|hired|fostered|cultivated|prepared|conducted|analyzed|analysed|evaluated|assessed|facilitated|collaborated|organized|supervised|overhauled|streamlined|consolidated|architected|championed|drove|drafted|formulated|identified|integrated|maintained|monitored|performed|pioneered|promoted|recommended|scheduled|secured|solved|standardized|strengthened|taught|wrote)/i
-const noBulletSections = new Set(['skills & interests', 'skills and interests', 'skills', 'interests', 'certifications', 'languages', 'additional information', 'additional'])
+
+// Sections whose entries are structured blocks (title / organization /
+// dates) rather than free prose.
+const EXPERIENCE_HEADERS = new Set([
+  'professional experience', 'experience', 'work history', 'work experience',
+  'projects', 'project experience'
+])
+
+const LEADERSHIP_HEADERS = new Set([
+  'leadership & activities', 'leadership and activities', 'activities', 'leadership'
+])
+
+type SectionKind = 'experience' | 'leadership' | 'education' | 'skills' | 'other'
+
+function sectionKind(header: string): SectionKind {
+  const h = stripMarkdown(header).toLowerCase().trim()
+  if (EXPERIENCE_HEADERS.has(h)) return 'experience'
+  if (LEADERSHIP_HEADERS.has(h)) return 'leadership'
+  if (h === 'education') return 'education'
+  if (
+    h === 'skills & interests' || h === 'skills and interests' || h === 'skills' ||
+    h === 'interests' || h === 'technical skills' || h === 'core competencies' ||
+    h === 'competencies' || h === 'qualifications' || h === 'certifications' ||
+    h === 'languages' || h === 'additional information' || h === 'additional'
+  ) return 'skills'
+  return 'other'
+}
 
 function splitTab(label: string, rest: string): [string, string] {
   return [label.replace(/^\*+|\*+$/g, '').trim(), rest.trim()]
@@ -44,34 +67,53 @@ function splitTab(label: string, rest: string): [string, string] {
 const dateRangeRe = /\s{3,}\b([A-Z][a-z]+\.?\s+\d{4}\s*[–\-—]+\s*(?:[A-Z][a-z]+\.?\s+\d{4}|Present)|[A-Z][a-z]+\.?\s+\d{4})\b$/
 const locationSuffixRe = /\s{3,}\b([A-Z][^,]{2,30},\s*(?:[A-Z]{2}|[A-Z][a-z]+)(?:\s+\d{5})?)$/
 
-// Looser date-range check (any whitespace run) used for next-line lookahead.
-const dateRangeAnyRe = /\b([A-Z][a-z]+\.?\s+\d{4}\s*[–\-—]+\s*(?:[A-Z][a-z]+\.?\s+\d{4}|Present)|[A-Z][a-z]+\.?\s+\d{4})\b\s*$/
-// Loose location suffix on an org line (single space ok): "Org City, ST" / "Org City, Country"
-const orgLocationLooseRe = /,\s*(?:[A-Z]{2}|[A-Z][a-z]+)(?:\s+\d{5})?$/
+// A line that is ONLY a date or date range: "2022 to present",
+// "2019 - 2022", "Jan 2020 – Mar 2023", "May 2020", "2018".
+const MONTH = '(?:[A-Z][a-z]+\\.?\\s+)?'
+const dateOnlyRe = new RegExp(
+  `^${MONTH}\\d{4}\\s*(?:[–\\-—]|to)\\s*(?:present|current|${MONTH}\\d{4})$`,
+  'i'
+)
+const singleDateRe = new RegExp(`^${MONTH}\\d{4}$`, 'i')
 
-function noopLog() {
-  // intentionally empty — silences culling trace logs during PDF export
+function isDateOnly(s: string): boolean {
+  const t = stripMarkdown(s).trim()
+  return dateOnlyRe.test(t) || singleDateRe.test(t)
 }
 
-// Cover letters are plain text with a paragraph cap; CVs use the
-// Harvard-format ceiling helper. Both run before the markdown parser.
-//
-// The culling helpers' trace lines default to console.info and would
-// print to the terminal during every PDF export. Silence them by
-// default; FLOW_JOB_VERBOSE=1 restores the original console output.
-function applyDocumentRules(raw: string, kind: string, jobDesc: string): string {
-  const log = process.env.FLOW_JOB_VERBOSE ? undefined : noopLog
-  if (kind === 'cover_letter') {
-    return enforceParagraphCeilings(raw, { max: 4, log })
-  }
-  return enforceAllCvCeilings(raw, { jobDescription: jobDesc, log })
+// "S.D. Capital - Toronto, Canada", "Acme Corp | San Francisco, CA",
+// "TELUS Business Solutions – Toronto, Canada"
+const orgSeparatorRe = /\s[-–—|]\s/
+// "..., Toronto, Canada" / "..., San Francisco, CA" / "..., Boston, MA 02115"
+const trailingLocationRe = /,\s*(?:[A-Z]{2}(?:\s+\d{5})?|[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2})$/
+
+function looksLikeOrg(s: string): boolean {
+  const t = stripMarkdown(s).trim()
+  if (t.length === 0 || t.length > 100) return false
+  if (/[.!?]$/.test(t)) return false
+  return orgSeparatorRe.test(t) || trailingLocationRe.test(t)
 }
 
-function splitLineHtml(left: string, right: string): string {
+function looksLikeLocation(s: string): boolean {
+  const t = stripMarkdown(s).trim()
+  return /^[A-Z][^,]{1,30},\s*(?:[A-Z]{2}(?:\s+\d{5})?|[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2})$/.test(t)
+}
+
+// An accomplishment line: starts with a known action verb, or with any
+// past-tense verb ("Assisted", "Supported", "Aided"), which the curated
+// list will never fully cover.
+const pastTenseRe = /^[A-Z][a-z]+ed\b/
+function isActionLine(s: string): boolean {
+  const t = stripMarkdown(s).trim()
+  return bulletVerbs.test(t) || pastTenseRe.test(t)
+}
+
+function splitLineHtml(left: string, right: string, plain = false): string {
   // Flexbox keeps the DOM reading order left-to-right while visually
   // pushing the right side to the margin. This is safer for ATS text
   // extraction than float:right, which can reverse the perceived order.
-  return `<div class="split-line"><span class="left">${esc(left)}</span><span class="right">${esc(right)}</span></div>\n`
+  const cls = plain ? 'split-line plain' : 'split-line'
+  return `<div class="${cls}"><span class="left">${esc(left)}</span><span class="right">${esc(right)}</span></div>\n`
 }
 
 function bulletHtml(text: string): string {
@@ -89,23 +131,112 @@ function bodyLineHtml(text: string): string {
   return `<div class="body-line">${esc(text)}</div>\n`
 }
 
-export function buildPdfHtml(content: string, docType: string, documentId: number | null, scale: number): string {
-  let jobDescription = ''
-  if (documentId !== null && documentId !== undefined) {
-    const docRow = db.getDocument(documentId)
-    if (docRow?.job_id) {
-      const jobRow = db.getJob(docRow.job_id)
-      if (jobRow) jobDescription = jobRow.description ?? ''
+function entryTitleHtml(text: string): string {
+  return `<div class="entry-title">${esc(text)}</div>\n`
+}
+
+// Wide-gap / TAB split of one line into a left label and a right suffix,
+// or null when the line has neither.
+function splitWide(cleaned: string): [string, string] | null {
+  if (cleaned.includes('\t')) {
+    const parts = cleaned.split('\t')
+    return splitTab(parts[0], parts.slice(1).join(' '))
+  }
+  const m = cleaned.match(dateRangeRe) || cleaned.match(locationSuffixRe)
+  if (m && m.index !== undefined) {
+    const label = cleaned.slice(0, m.index).replace(/^\*+|\*+$/g, '').trim()
+    const rest = cleaned.slice(m.index).replace(/^\s+/, '').trim()
+    if (label) return [label, rest]
+  }
+  return null
+}
+
+interface EntryParts {
+  dates: string[]
+  titles: string[]
+  orgs: string[]
+  content: string[]
+}
+
+// The tokens of one entry line: a wide-gap/TAB split yields two,
+// a pipe-separated line yields each part, anything else is itself.
+function entryTokens(cleaned: string): string[] {
+  const wide = splitWide(cleaned)
+  if (wide) return [wide[0], wide[1]]
+  if (cleaned.includes('|') && cleaned.length < 120) {
+    return cleaned.split('|').map((s) => s.replace(/^\*+|\*+$/g, '').trim()).filter(Boolean)
+  }
+  return [cleaned]
+}
+
+function classifyEntryLines(lines: string[], parts: EntryParts): void {
+  for (const line of lines) {
+    for (const token of entryTokens(line)) {
+      if (isDateOnly(token)) {
+        parts.dates.push(token)
+        continue
+      }
+      if (looksLikeOrg(token)) {
+        parts.orgs.push(token)
+        continue
+      }
+      if (looksLikeLocation(token) && parts.titles.length > 0 && parts.orgs.length === 0) {
+        // "Acme Corp" on one line, "San Francisco, CA" on the next.
+        const title = parts.titles.pop()!
+        parts.orgs.push(`${title}, ${token}`)
+        continue
+      }
+      // Once an entry header exists, a plain line is the entry's body
+      // (accomplishments), never another title. Long or sentence-like
+      // lines are body content even before the header is complete.
+      const headerSeen = parts.titles.length > 0 && (parts.orgs.length > 0 || parts.dates.length > 0)
+      const looksLikeContent =
+        isActionLine(token) ||
+        /[.!?]$/.test(token) ||
+        token.length > 60 ||
+        (headerSeen && token.length > 30)
+      if (looksLikeContent) {
+        parts.content.push(token)
+      } else {
+        parts.titles.push(token)
+      }
     }
   }
+}
 
+// One entry block (the consecutive non-bullet lines of an experience
+// entry, in whatever order the source wrote them) rendered in the
+// canonical order: title first, then organization/location with the
+// dates right-aligned on that line, then the entry's bullets.
+function renderEntryBlock(lines: string[]): string {
+  const parts: EntryParts = { dates: [], titles: [], orgs: [], content: [] }
+  classifyEntryLines(lines, parts)
+  const dates = [...parts.dates]
+  const titles = [...parts.titles]
+  const orgs = [...parts.orgs]
+
+  let out = ''
+  // A date with no organization line belongs on the title line.
+  if (orgs.length === 0 && titles.length > 0 && dates.length > 0) {
+    out += splitLineHtml(titles.shift()!, dates.shift()!)
+  }
+  for (const title of titles) out += entryTitleHtml(title)
+  for (const org of orgs) out += splitLineHtml(org, dates.shift() ?? '')
+  while (dates.length > 0) out += splitLineHtml('', dates.shift()!)
+  for (const line of parts.content) {
+    out += isActionLine(line) || line.length > 45 ? bulletHtml(line) : bodyLineHtml(line)
+  }
+  return out
+}
+
+export function buildPdfHtml(content: string, docType: string, _documentId: number | null, scale: number): string {
   const isCoverLetter = docType === 'cover_letter'
-  const culled = applyDocumentRules(content, docType ?? 'cv', jobDescription)
-  const lines = culled.split('\n')
+  const lines = content.split('\n')
   let htmlBody = ''
   let headerCollected = false
   const headerLines: string[] = []
-  let noBulletSection = false
+  let section: SectionKind = 'other'
+  let entryBlock: string[] = []
   let inParagraph = false
 
   function closeParagraph() {
@@ -124,11 +255,17 @@ export function buildPdfHtml(content: string, docType: string, documentId: numbe
     }
   }
 
-  for (let i = 0; i < lines.length; i++) {
-    const raw = lines[i]
+  function flushEntryBlock() {
+    if (entryBlock.length === 0) return
+    htmlBody += renderEntryBlock(entryBlock)
+    entryBlock = []
+  }
+
+  for (const raw of lines) {
     const trimmed = raw.trim()
     const cleaned = stripMarkdown(trimmed).trim()
     if (!cleaned) {
+      flushEntryBlock()
       closeParagraph()
       htmlBody += '<div class="spacer"></div>\n'
       continue
@@ -139,22 +276,10 @@ export function buildPdfHtml(content: string, docType: string, documentId: numbe
     const hasMultiSpace = dateRangeRe.test(cleaned) || locationSuffixRe.test(cleaned)
     const isBullet = /^([•-]|\*\s|\d+[.)])/.test(cleaned) || bulletVerbs.test(cleaned)
 
-    // Look-ahead: next non-empty line looks like a date range? Then current is an org line.
-    let nextClean = ''
-    for (let j = i + 1; j < lines.length && j < i + 4; j++) {
-      const nc = stripMarkdown(lines[j].trim()).trim()
-      if (!nc) continue
-      nextClean = nc
-      break
-    }
-    const nextIsDateLine = nextClean && (dateRangeRe.test(nextClean) || dateRangeAnyRe.test(nextClean))
-    const looksLikeOrgLine = !hasTab && !hasMultiSpace && !isBullet && Boolean(nextIsDateLine) && orgLocationLooseRe.test(cleaned)
-    const looksLikeTitleLine = !hasTab && !hasMultiSpace && !isBullet && dateRangeAnyRe.test(cleaned) && cleaned !== nextClean
-
     if (sect) {
+      flushEntryBlock()
       closeParagraph()
-      const lower = stripMarkdown(trimmed).toLowerCase().trim()
-      noBulletSection = noBulletSections.has(lower)
+      section = sectionKind(trimmed)
       if (!headerCollected) headerCollected = true
       htmlBody += sectionHeaderHtml(cleaned)
       continue
@@ -176,6 +301,20 @@ export function buildPdfHtml(content: string, docType: string, documentId: numbe
       }
     }
 
+    if (section === 'experience') {
+      // Entry structure (title / organization / dates) is grouped and
+      // re-ordered as a block; real bullets close the block.
+      if (isBullet) {
+        flushEntryBlock()
+        closeParagraph()
+        const text = cleaned.replace(/^[•\-*\d.()\]\s]+/, '')
+        htmlBody += bulletHtml(text)
+      } else {
+        entryBlock.push(cleaned)
+      }
+      continue
+    }
+
     if (isBullet) {
       closeParagraph()
       const text = cleaned.replace(/^[•\-*\d.()\]\s]+/, '')
@@ -187,43 +326,30 @@ export function buildPdfHtml(content: string, docType: string, documentId: numbe
       closeParagraph()
       const parts = cleaned.split('\t')
       const [label, rest] = splitTab(parts[0], parts.slice(1).join(' '))
-      htmlBody += splitLineHtml(label, rest)
+      htmlBody += splitLineHtml(label, rest, section === 'leadership')
     } else if (hasMultiSpace) {
       closeParagraph()
       const m = cleaned.match(dateRangeRe) || cleaned.match(locationSuffixRe)!
       const label = cleaned.slice(0, m.index).replace(/^\*+|\*+$/g, '').trim()
       const rest = cleaned.slice(m.index).replace(/^\s+/, '').trim()
-      htmlBody += splitLineHtml(label, rest)
-    } else if (looksLikeOrgLine) {
+      htmlBody += splitLineHtml(label, rest, section === 'leadership')
+    } else if (section === 'education' && isDateOnly(cleaned)) {
       closeParagraph()
-      // Split off location suffix (last ", XX" chunk) as the right-aligned side.
-      const m = cleaned.match(orgLocationLooseRe)!
-      const label = cleaned.slice(0, m.index).replace(/,\s*$/, '').trim()
-      const rest = cleaned.slice(m.index).replace(/^,\s*/, '').trim()
-      htmlBody += splitLineHtml(label, rest)
-    } else if (looksLikeTitleLine) {
-      closeParagraph()
-      // Title line with embedded date range (no wide gap, no tab). Split at date start.
-      const m = cleaned.match(dateRangeAnyRe)!
-      const label = cleaned.slice(0, m.index).replace(/,\s*$/, '').trim()
-      const rest = cleaned.slice(m.index).trim()
-      htmlBody += splitLineHtml(label, rest)
+      htmlBody += splitLineHtml('', cleaned)
     } else if (cleaned.includes('|') && cleaned.length < 120) {
       closeParagraph()
       const parts = cleaned.split('|').map(s => s.replace(/^\*+|\*+$/g, '').trim())
       htmlBody += splitLineHtml(parts[0], parts.slice(1).join(' | '))
-    } else if (noBulletSection) {
-      closeParagraph()
-      htmlBody += bodyLineHtml(cleaned)
     } else if (isCoverLetter) {
       openParagraph()
       htmlBody += esc(cleaned)
     } else {
       closeParagraph()
-      htmlBody += bulletHtml(cleaned)
+      htmlBody += bodyLineHtml(cleaned)
     }
   }
 
+  flushEntryBlock()
   closeParagraph()
 
   const headerHtml = headerLines.length > 0
@@ -242,7 +368,9 @@ export function buildPdfHtml(content: string, docType: string, documentId: numbe
   .section-header { text-align: center; font-weight: bold; font-size: 11pt; margin-top: 12px; margin-bottom: 3px; }
   .split-line { display: flex; justify-content: space-between; margin-bottom: 1px; }
   .split-line .left { font-weight: bold; }
+  .split-line.plain .left { font-weight: normal; }
   .split-line .right { text-align: right; }
+  .entry-title { font-weight: bold; margin-bottom: 1px; }
   .bullet { display: flex; margin-bottom: 1px; padding-left: 10px; }
   .bullet-marker { flex-shrink: 0; width: 10px; }
   .body-line { margin-bottom: 1px; }
