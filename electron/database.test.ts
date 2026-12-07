@@ -27,9 +27,9 @@ vi.mock('electron', () => ({
 }))
 
 // Load the database AFTER the electron override above is in place.
-import { existsSync, unlinkSync, mkdirSync } from 'fs'
+import { existsSync, unlinkSync, mkdirSync, readFileSync } from 'fs'
 import { join } from 'path'
-import { createJob, updateJob, getJob, listJobs, reloadStore, getSettings, updateSettings, resetSettings, addAIQueueItem, updateAIQueueItem, getAIQueue, clearAIQueue, dedupeAIQueueItems, createDocument, deleteDocument, listJobDocuments, bumpDocumentAutoRegenAttempts, getDocumentAutoRegenAttempts, recomputeJobStatusFromDocs } from './database'
+import { createJob, updateJob, getJob, listJobs, reloadStore, flushStore, getSettings, updateSettings, resetSettings, addAIQueueItem, updateAIQueueItem, getAIQueue, clearAIQueue, dedupeAIQueueItems, createDocument, deleteDocument, listJobDocuments, bumpDocumentAutoRegenAttempts, getDocumentAutoRegenAttempts, recomputeJobStatusFromDocs } from './database'
 import { DEFAULT_SCAN_MIN_MATCH } from './jobSearch'
 import type { CreateJobInput } from './types'
 
@@ -59,8 +59,28 @@ beforeEach(() => {
   reloadStore()
 })
 
-describe('createJob score default (regression: no 0.31 fabrication)', () => {
-  it('defaults score to null when the caller omits the field', () => {
+describe('write coalescing', () => {
+  it('holds a burst of mutations until the delay passes, and flushStore writes them', () => {
+    // The suite runs with an immediate write (delay 0); this test asks
+    // for the production behavior explicitly.
+    vi.stubEnv('FLOW_JOB_PERSIST_DELAY_MS', '250')
+    try {
+      const before = existsSync(storeFile) ? readFileSync(storeFile, 'utf8') : ''
+      createJob(baseInput)
+      // Debounced: nothing reached the file yet.
+      expect(existsSync(storeFile) ? readFileSync(storeFile, 'utf8') : '').toBe(before)
+      // The quit path forces the write.
+      flushStore()
+      expect(readFileSync(storeFile, 'utf8')).not.toBe(before)
+      reloadStore()
+      expect(listJobs()).toHaveLength(1)
+    } finally {
+      vi.stubEnv('FLOW_JOB_PERSIST_DELAY_MS', '0')
+    }
+  })
+})
+
+describe('createJob score default (regression: no 0.31 fabrication)', () => {  it('defaults score to null when the caller omits the field', () => {
     const { job } = createJob(baseInput)
     expect(job.score).toBeNull()
     expect(job.match_grade).toBeNull()

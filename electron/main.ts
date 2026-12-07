@@ -1401,6 +1401,14 @@ function registerIpc(): void {
   // are the security failure mode we're trying to avoid.
   let lastAutoBackupAttempt = 0
   app.on('before-quit', () => {
+    // Write any store changes still waiting on the write coalescing
+    // delay. Synchronous and first, so a quit never loses the last
+    // mutations of the session (electron/writeCoalescer.ts).
+    try {
+      db.flushStore()
+    } catch (err) {
+      log.startup.error('flush on quit failed:', err)
+    }
     // Close the shared Camoufox browser if it's running (no-op if
     // never started). Fire-and-forget — the process is shutting down,
     // and we don't want to block the quit.

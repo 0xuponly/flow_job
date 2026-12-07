@@ -11,6 +11,7 @@ import { notificationGroupKey } from './notificationGroup'
 import { DEFAULT_DISABLED_BOARDS, DEFAULT_DISABLED_BOARDS_V1, DEFAULT_DISABLED_BOARDS_V2_ADDITIONS, unionDisabledBoards } from './boards'
 import { providerKey, providerKeyMoved } from './providerKey'
 import { isCooldownBlockedMessage } from './cooldownBlock'
+import { createWriteCoalescer, type WriteCoalescer } from './writeCoalescer'
 import type {
   ApiModelConfig,
   AIQueueItem,
@@ -607,25 +608,80 @@ export function saveStore(): void {
 // preventing last-writer-wins races from concurrent IPC handlers.
 let _writeQueue: Promise<void> = Promise.resolve()
 
-function persistStore(): void {
-  _writeQueue = _writeQueue.then(() => {
-    if (!store) return
-    const dek = getOrCreateDek()
-    const payload = encryptJson(store, dek)
-    const filePath = getStorePath()
-    const tmpPath = `${filePath}.tmp`
-    // Write to a temp file first, then atomically rename over the
-    // real file. On POSIX (macOS), rename(2) is atomic — the live
-    // file is never partially overwritten, so a crash mid-write
-    // cannot corrupt it.
-    writeFileSync(tmpPath, payload, 'utf8')
-    renameSync(tmpPath, filePath)
-  }).catch((err) => {
+/**
+ * How long a burst of mutations gathers before one write.
+ *
+ * Each write is a full JSON serialize + AES encrypt + multi-MB file
+ * write on the MAIN process (measured ~6ms of CPU before the disk
+ * write), and a queue item or scan step mutates several rows in a row.
+ * Writing once per burst instead of once per mutation is what keeps the
+ * UI responsive while the queue runs.
+ *
+ * `FLOW_JOB_PERSIST_DELAY_MS=0` restores immediate writes; the test
+ * suite sets it so its timing assumptions are unchanged. A configured
+ * delay widens the crash window by at most that delay plus the write
+ * itself; `flushStore()` (called on quit) closes it on a normal exit.
+ */
+function persistDelayMs(): number {
+  const raw = process.env.FLOW_JOB_PERSIST_DELAY_MS
+  const n = raw === undefined || raw === '' ? NaN : Number(raw)
+  return Number.isFinite(n) && n >= 0 ? n : 250
+}
+
+let _coalescer: WriteCoalescer | null = null
+let _coalescerDelay = -1
+
+function coalescerFor(delay: number): WriteCoalescer {
+  if (!_coalescer || _coalescerDelay !== delay) {
+    // Never lose a pending write when the delay changes mid-run.
+    _coalescer?.flush()
+    _coalescer = createWriteCoalescer(delay, writeStoreNow)
+    _coalescerDelay = delay
+  }
+  return _coalescer
+}
+
+function writeStoreNow(): void {
+  if (!store) return
+  const dek = getOrCreateDek()
+  const payload = encryptJson(store, dek)
+  const filePath = getStorePath()
+  const tmpPath = `${filePath}.tmp`
+  // Write to a temp file first, then atomically rename over the
+  // real file. On POSIX (macOS), rename(2) is atomic — the live
+  // file is never partially overwritten, so a crash mid-write
+  // cannot corrupt it.
+  writeFileSync(tmpPath, payload, 'utf8')
+  renameSync(tmpPath, filePath)
+}
+
+function queueWrite(): void {
+  _writeQueue = _writeQueue.then(writeStoreNow).catch((err) => {
     // Log but never throw — a failed persist should not crash the
     // app. The in-memory store is still valid; next mutation will
     // retry the write.
     try { require('./logger').createLogger('database').error('persistStore failed:', err) } catch { /* logger unavailable */ }
   })
+}
+
+function persistStore(): void {
+  const delay = persistDelayMs()
+  if (delay === 0) {
+    queueWrite()
+    return
+  }
+  coalescerFor(delay).schedule()
+}
+
+/**
+ * Write any pending store changes immediately.
+ *
+ * Called on quit so the coalescing delay can never lose the last
+ * mutations of a session. Synchronous on purpose: a quit is the one
+ * moment where there is no later tick to finish an async write.
+ */
+export function flushStore(): void {
+  _coalescer?.flush()
 }
 
 function nextId(): number {
@@ -2644,6 +2700,10 @@ export function clearAllData(): void {
  * in dev mode where app.relaunch can fail silently).
  */
 export function reloadStore(): void {
+  // Drop a pending coalesced write first: this call means "discard what
+  // is in memory and read the file", so writing the memory state back
+  // afterwards would resurrect exactly what the caller is discarding.
+  _coalescer?.cancel()
   store = null
   loadStore()
 }

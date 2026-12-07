@@ -44,6 +44,13 @@ const TEST_RUN = process.env.FLOW_JOB_TEST_RUN_ID ?? `pid${process.pid}`;
 // `afterAll` in a setup file nor `process.on('exit')` fires in a worker.
 const STORE_DIR = `/tmp/flow_job-test-${TEST_RUN}`;
 
+// The store's write coalescing (electron/writeCoalescer.ts) is off in
+// tests: with a delay of 0 every persist writes immediately, exactly as
+// the suite has always observed it. The coalescing behavior itself is
+// tested directly (writeCoalescer.test.ts) and through an explicit
+// delay in database.test.ts.
+process.env.FLOW_JOB_PERSIST_DELAY_MS = '0';
+
 vi.mock('electron', () => ({
   app: {
     getPath: (_key: string) => STORE_DIR,
