@@ -1,11 +1,17 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeAll } from 'vitest';
 import {
+  ensureLocationData,
   getLocations,
   getCountries,
   isRecognizedCountry,
   findByPrefix,
   condenseLocation,
 } from './locations';
+
+beforeAll(async () => {
+  // The dataset loads on demand (locations.ts); these tests need it.
+  await ensureLocationData();
+});
 
 describe('locations data', () => {
   it('exposes a non-empty list of nodes', () => {

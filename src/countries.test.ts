@@ -1,5 +1,11 @@
-import { describe, it, expect } from 'vitest';
-import { COUNTRIES, isRecognizedCountry } from './countries';
+import { describe, it, expect, beforeAll } from 'vitest';
+import { countries, isRecognizedCountry } from './countries';
+import { ensureLocationData } from './locations';
+
+beforeAll(async () => {
+  // The dataset loads on demand (locations.ts); these tests need it.
+  await ensureLocationData();
+});
 
 describe('isRecognizedCountry', () => {
   it('matches exact names', () => {
@@ -19,6 +25,6 @@ describe('isRecognizedCountry', () => {
   });
 
   it('exports a non-empty list', () => {
-    expect(COUNTRIES.length).toBeGreaterThan(0);
+    expect(countries().length).toBeGreaterThan(0);
   });
 });

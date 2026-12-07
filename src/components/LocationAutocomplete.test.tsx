@@ -1,6 +1,12 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeAll } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { LocationAutocomplete } from './LocationAutocomplete';
+import { ensureLocationData } from '../locations';
+
+beforeAll(async () => {
+  // The dataset loads on demand (locations.ts); these tests need it.
+  await ensureLocationData();
+});
 
 describe('LocationAutocomplete', () => {
   it('renders an input with the supplied value', () => {

@@ -1,8 +1,38 @@
-import data from './data/locations.json';
-
 type RawCountry = { id: string; name: string };
 type RawState = { id: string; name: string; type: 'state' | 'province'; countryId: string };
 type RawCity = { id: string; name: string; stateId: string | null; countryId: string };
+type LocationsData = { countries: RawCountry[]; states: RawState[]; cities: RawCity[] };
+
+// The dataset is ~6MB of JSON. It used to be a static import, which made
+// it part of the renderer's startup bundle: the whole file was parsed and
+// kept in memory before first paint, for a feature (the location
+// autocomplete) the user may never touch. It is loaded on demand now,
+// and every function that needs it degrades to "no data" until then.
+let data: LocationsData | null = null;
+let dataLoad: Promise<void> | null = null;
+
+export function isLocationDataLoaded(): boolean {
+  return data !== null;
+}
+
+/**
+ * Load the location dataset. Idempotent: concurrent and later calls
+ * share the first import.
+ */
+export function ensureLocationData(): Promise<void> {
+  if (data) return Promise.resolve();
+  if (!dataLoad) {
+    dataLoad = import('./data/locations.json').then((mod) => {
+      data = ((mod as { default?: LocationsData }).default ?? mod) as LocationsData;
+      // Indexes built before data existed may hold an empty result;
+      // dropping them lets the next caller rebuild from real data.
+      byId.clear();
+      memoized = null;
+      byNameIndex = null;
+    });
+  }
+  return dataLoad;
+}
 
 export type LocationNode = {
   id: string;
@@ -25,6 +55,7 @@ let memoized: LocationNode[] | null = null;
 
 function buildNodes(): LocationNode[] {
   if (memoized) return memoized;
+  if (!data) return [];
 
   // First pass: build country + state nodes.
   for (const c of data.countries as RawCountry[]) {
@@ -85,13 +116,13 @@ export function getLocations(): LocationNode[] {
 }
 
 export function getCountries(): string[] {
-  return (data.countries as RawCountry[]).map((c) => c.name);
+  return (data?.countries ?? []).map((c) => c.name);
 }
 
 export function isRecognizedCountry(value: string): boolean {
   if (!value) return false;
   const v = value.trim().toLowerCase();
-  return (data.countries as RawCountry[]).some((c) => c.name.toLowerCase() === v);
+  return (data?.countries ?? []).some((c) => c.name.toLowerCase() === v);
 }
 
 // In-memory index for fast prefix search. Built lazily on first call.

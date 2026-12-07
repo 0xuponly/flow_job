@@ -1,5 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { findByPrefix, type LocationNode } from '../locations';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ensureLocationData, findByPrefix, isLocationDataLoaded, type LocationNode } from '../locations';
 
 type Props = {
   value: string;
@@ -38,13 +38,21 @@ export function LocationAutocomplete({
 
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState(0);
+  // The dataset is loaded on first interaction, not at app startup
+  // (see locations.ts). Until it is ready there is nothing to suggest.
+  const [dataReady, setDataReady] = useState(isLocationDataLoaded());
+
+  const loadData = useCallback(() => {
+    if (dataReady) return;
+    void ensureLocationData().then(() => setDataReady(true));
+  }, [dataReady]);
 
   const matches = useMemo(() => {
-    if (!value.trim()) return [];
+    if (!value.trim() || !dataReady) return [];
     return findByPrefix(value, 50);
-  }, [value]);
+  }, [value, dataReady]);
 
-  const hasNoMatches = value.trim().length > 0 && matches.length === 0;
+  const hasNoMatches = dataReady && value.trim().length > 0 && matches.length === 0;
 
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -117,10 +125,14 @@ export function LocationAutocomplete({
         value={value}
         placeholder={placeholder}
         onChange={(e) => {
+          loadData();
           onChange(e.target.value);
           setOpen(true);
         }}
-        onFocus={() => setOpen(true)}
+        onFocus={() => {
+          loadData();
+          setOpen(true);
+        }}
         onBlur={() => onBlur?.()}
         onKeyDown={onKeyDown}
         autoComplete="off"
