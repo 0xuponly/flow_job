@@ -1143,6 +1143,59 @@ input[type="checkbox"]:disabled {
 .model-card-dragging { opacity: 0.5; }
 .model-card-drop-target { border-top: 2px solid var(--accent); }
 
+/* Provider menu opened by "Add blank model": a compact popover, one row
+   per endpoint preset (name over its base URL), plus a truly blank
+   entry. Scrolls rather than growing past the viewport. */
+.add-model-dropdown {
+  position: relative;
+  display: inline-block;
+}
+
+.add-model-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 100;
+  min-width: 300px;
+  max-height: 300px;
+  overflow-y: auto;
+  padding: 4px 0;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px var(--shadow-popover);
+}
+
+.add-model-menu-sep {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--border);
+}
+
+.add-model-menu-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  width: 100%;
+  padding: 6px 12px;
+  border: none;
+  background: none;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.add-model-menu-item:hover {
+  background: var(--bg-hover);
+}
+
+.add-model-menu-url {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
 /* Location autocomplete. The combobox wrapper sits in the page's
    normal flow; the suggestion list is absolutely positioned beneath
    the input and full-width to the input. */

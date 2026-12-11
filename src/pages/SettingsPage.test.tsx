@@ -353,6 +353,7 @@ describe('SettingsPage API key inheritance', () => {
     await openModelsTab()
 
     fireEvent.click(screen.getByRole('button', { name: /Add blank model/i }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /DeepSeek/i }))
 
     const inputs = keyInputs()
     expect(inputs).toHaveLength(2)
@@ -387,6 +388,101 @@ describe('SettingsPage API key inheritance', () => {
     const inputs = keyInputs()
     expect(inputs).toHaveLength(2)
     expect(inputs[1]).toHaveValue('sk-or-secret')
+  })
+})
+
+describe('SettingsPage add-model provider menu', () => {
+  async function openModelsTab() {
+    render(<SettingsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /Models/i }))
+    await screen.findByText(/Presets — click to add/i)
+  }
+
+  /** The fields of the last model card, in their rendered order. */
+  function lastCardFields() {
+    const cards = document.querySelectorAll('.settings-page .card')
+    const inputs = Array.from(cards[cards.length - 1].querySelectorAll('input'))
+    // Card order: enabled checkbox, Name, Model, Base URL, API key.
+    return {
+      name: inputs[1] as HTMLInputElement,
+      model: inputs[2] as HTMLInputElement,
+      baseUrl: inputs[3] as HTMLInputElement,
+      apiKey: inputs[4] as HTMLInputElement
+    }
+  }
+
+  function providerMenu(): HTMLElement | null {
+    return screen.queryByRole('menu', { name: /model provider/i })
+  }
+
+  it('opens a provider menu instead of adding a card immediately', async () => {
+    vi.mocked(api.listApiModels).mockResolvedValue([
+      { id: '1', name: 'DeepSeek', base_url: 'https://api.deepseek.com', api_key: 'sk-ds-secret', model: 'deepseek-chat' }
+    ])
+    await openModelsTab()
+
+    fireEvent.click(screen.getByRole('button', { name: /Add blank model/i }))
+
+    expect(providerMenu()).toBeTruthy()
+    // Nothing was added yet: the menu is a choice, not an action.
+    expect(document.querySelectorAll('.settings-page input[type="password"]')).toHaveLength(1)
+    for (const provider of [/^OpenRouter/, /^OpenCode Go/, /^OpenCode Zen/, /^Anthropic/, /^OpenAI/, /^DeepSeek/, /^Z\.AI/]) {
+      expect(screen.getByRole('menuitem', { name: provider })).toBeTruthy()
+    }
+    // OpenCode Go sits directly after OpenRouter, before the other providers.
+    const items = screen.getAllByRole('menuitem').map((el) => el.textContent ?? '')
+    expect(items[0]).toMatch(/^Blank/)
+    expect(items[1]).toMatch(/^OpenRouter/)
+    expect(items[2]).toMatch(/^OpenCode Go/)
+  })
+
+  it('fills the endpoint of the picked provider and closes the menu', async () => {
+    vi.mocked(api.listApiModels).mockResolvedValue([
+      { id: '1', name: 'DeepSeek', base_url: 'https://api.deepseek.com', api_key: 'sk-ds-secret', model: 'deepseek-chat' }
+    ])
+    await openModelsTab()
+
+    fireEvent.click(screen.getByRole('button', { name: /Add blank model/i }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /OpenRouter/i }))
+
+    const fields = lastCardFields()
+    expect(fields.baseUrl).toHaveValue('https://openrouter.ai/api/v1')
+    // No saved key for this endpoint: the key stays blank for the user.
+    expect(fields.apiKey).toHaveValue('')
+    expect(fields.name).toHaveValue('')
+    expect(fields.model).toHaveValue('')
+    expect(providerMenu()).toBeNull()
+  })
+
+  it('fills the key when one is already saved for that endpoint', async () => {
+    vi.mocked(api.listApiModels).mockResolvedValue([
+      { id: '1', name: 'My Router Model', base_url: 'https://openrouter.ai/api/v1', api_key: 'sk-or-secret', model: 'some/other:free' }
+    ])
+    await openModelsTab()
+
+    fireEvent.click(screen.getByRole('button', { name: /Add blank model/i }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /OpenRouter/i }))
+
+    const fields = lastCardFields()
+    expect(fields.baseUrl).toHaveValue('https://openrouter.ai/api/v1')
+    expect(fields.apiKey).toHaveValue('sk-or-secret')
+  })
+
+  it('adds a truly blank model from the Blank option', async () => {
+    vi.mocked(api.listApiModels).mockResolvedValue([
+      { id: '1', name: 'DeepSeek', base_url: 'https://api.deepseek.com', api_key: 'sk-ds-secret', model: 'deepseek-chat' }
+    ])
+    await openModelsTab()
+
+    fireEvent.click(screen.getByRole('button', { name: /Add blank model/i }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Blank/i }))
+
+    const fields = lastCardFields()
+    expect(fields.name).toHaveValue('')
+    expect(fields.model).toHaveValue('')
+    expect(fields.baseUrl).toHaveValue('')
+    // Even a saved DeepSeek key is not inherited: there is no endpoint yet.
+    expect(fields.apiKey).toHaveValue('')
   })
 })
 

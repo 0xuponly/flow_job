@@ -50,6 +50,35 @@ export const PRESETS: { name: string; desc: string; model: Omit<ApiModelConfig, 
   { name: 'Flint 1.1 Free', desc: 'via OpenRouter (needs API key)', model: { name: 'Flint 1.1', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'recursive/flint-v1.1:free' } }
 ]
 
+/**
+ * Endpoints offered by the "Add blank model" menu, one per provider.
+ *
+ * Every entry is an OpenAI-compatible base URL: the app posts to
+ * `${base_url}/chat/completions` (electron/ai.ts), so a provider that
+ * only speaks its own protocol is not listed here. The key is
+ * deliberately absent: the menu inherits one from a model already
+ * configured for the same endpoint (inheritProviderApiKey), and leaves
+ * the field blank when the user has none saved yet.
+ */
+export const ENDPOINT_PRESETS: { name: string; base_url: string }[] = [
+  { name: 'OpenRouter', base_url: 'https://openrouter.ai/api/v1' },
+  // Go is a subscription over the same gateway as Zen; its OpenAI-compatible
+  // chat path is the documented `/inference/go/openai/v1` (see
+  // https://opencode.ai/docs/console/harnesses#base-urls).
+  { name: 'OpenCode Go', base_url: 'https://opencode.ai/inference/go/openai/v1' },
+  { name: 'OpenCode Zen', base_url: 'https://opencode.ai/zen/v1' },
+  { name: 'Anthropic', base_url: 'https://api.anthropic.com/v1' },
+  { name: 'OpenAI', base_url: 'https://api.openai.com/v1' },
+  { name: 'DeepSeek', base_url: 'https://api.deepseek.com' },
+  { name: 'Z.AI', base_url: 'https://api.z.ai/api/paas/v4' },
+  { name: 'Groq', base_url: 'https://api.groq.com/openai/v1' },
+  { name: 'Google Gemini', base_url: 'https://generativelanguage.googleapis.com/v1beta/openai' },
+  { name: 'Mistral', base_url: 'https://api.mistral.ai/v1' },
+  { name: 'xAI', base_url: 'https://api.x.ai/v1' },
+  { name: 'Ollama (local)', base_url: 'http://localhost:11434/v1' },
+  { name: 'LM Studio (local)', base_url: 'http://localhost:1234/v1' }
+]
+
 type Tab = 'profile' | 'models' | 'boards' | 'companies' | 'scan' | 'autoqueue' | 'data'
 
 const AUTO_QUEUE_KEYS = [
@@ -86,6 +115,10 @@ export default function SettingsPage() {
   const [tab, setTab] = useState<Tab>('profile')
   const [settings, setSettings] = useState<Settings | null>(null)
   const [models, setModels] = useState<ApiModelConfig[]>([])
+  // The provider menu opened by "Add blank model". Transient UI: no model
+  // is added until the user picks an entry.
+  const [addMenuOpen, setAddMenuOpen] = useState(false)
+  const addMenuRef = useRef<HTMLDivElement>(null)
   const [dragging, setDragging] = useState<number | null>(null)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
@@ -364,7 +397,10 @@ export default function SettingsPage() {
     }
   }
 
-  const emptyModel = { name: '', base_url: 'https://api.deepseek.com', api_key: '', model: 'deepseek-chat' }
+  // The fields "Add blank model" starts from. Truly empty: a provider entry
+  // in the menu fills only the endpoint (and an inherited key), and the
+  // Blank entry leaves every field for the user to type.
+  const emptyModel = { name: '', base_url: '', api_key: '', model: '' }
 
   const loadSettings = () => {
     Promise.all([
@@ -663,6 +699,24 @@ export default function SettingsPage() {
     return () => window.removeEventListener('app:refresh', onRefresh)
   }, [])
 
+  // Dismiss the add-model provider menu the two ways every other popover in
+  // the app closes: a click outside it, or Escape.
+  useEffect(() => {
+    if (!addMenuOpen) return
+    function onMouseDown(e: MouseEvent) {
+      if (addMenuRef.current && !addMenuRef.current.contains(e.target as Node)) setAddMenuOpen(false)
+    }
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') setAddMenuOpen(false)
+    }
+    document.addEventListener('mousedown', onMouseDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [addMenuOpen])
+
   async function handleSave() {
     if (!settings) return
     setSaving(true)
@@ -690,11 +744,14 @@ export default function SettingsPage() {
     setModelsDirty(true)
   }
 
-  function addModel() {
-    // Reuse the key from a model already configured for the same provider
-    // so adding a second model doesn't mean re-pasting the same secret.
-    setModels((prev) => [...prev, inheritProviderApiKey({ id: '', ...emptyModel }, prev)])
+  function addModel(baseUrl: string) {
+    // A provider entry seeds the endpoint; the key is reused from a model
+    // already configured for that provider so adding a second model doesn't
+    // mean re-pasting the same secret. The Blank entry has no endpoint, so
+    // it inherits nothing.
+    setModels((prev) => [...prev, inheritProviderApiKey({ id: '', ...emptyModel, base_url: baseUrl }, prev)])
     setModelsDirty(true)
+    setAddMenuOpen(false)
   }
 
   function duplicateModel(i: number) {
@@ -1266,9 +1323,36 @@ export default function SettingsPage() {
             </div>
           ))}
 
-          <button className="btn btn-secondary btn-sm" onClick={addModel} style={{ marginBottom: 16 }}>
-            + Add blank model
-          </button>
+          <div className="add-model-dropdown" ref={addMenuRef} style={{ marginBottom: 16 }}>
+            <button
+              className="btn btn-secondary btn-sm"
+              onClick={() => setAddMenuOpen((open) => !open)}
+              aria-haspopup="menu"
+              aria-expanded={addMenuOpen}
+            >
+              + Add blank model
+            </button>
+            {addMenuOpen && (
+              <div className="add-model-menu" role="menu" aria-label="Model provider presets">
+                <button className="add-model-menu-item" role="menuitem" onClick={() => addModel('')}>
+                  <span>Blank</span>
+                  <span className="add-model-menu-url">No preset — type the endpoint yourself</span>
+                </button>
+                <div className="add-model-menu-sep" role="separator" />
+                {ENDPOINT_PRESETS.map((p) => (
+                  <button
+                    key={p.name}
+                    className="add-model-menu-item"
+                    role="menuitem"
+                    onClick={() => addModel(p.base_url)}
+                  >
+                    <span>{p.name}</span>
+                    <span className="add-model-menu-url">{p.base_url}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
 
           <div style={{ marginBottom: 20 }}>
             <p style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 8, fontWeight: 600 }}>Presets — click to add</p>
