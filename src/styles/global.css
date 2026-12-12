@@ -1153,7 +1153,7 @@ input[type="checkbox"]:disabled {
 
 .add-model-menu {
   position: absolute;
-  top: calc(100% + 4px);
+  bottom: calc(100% + 4px);
   left: 0;
   z-index: 100;
   min-width: 300px;
