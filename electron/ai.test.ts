@@ -289,7 +289,7 @@ describe('callAI model pool hygiene', () => {
     )
   })
 
-  it('caps max_tokens to 2048 by default', async () => {
+  it('sends no max_tokens by default, leaving the limit to the model', async () => {
     vi.spyOn(database, 'listApiModels').mockReturnValue([
       { id: 1, name: 'chat', enabled: true, base_url: 'https://openrouter.ai', model: 'openai/gpt-4o-mini', api_key: 'k' } as any
     ])
@@ -300,7 +300,9 @@ describe('callAI model pool hygiene', () => {
 
     await callAI('sys', 'user')
     const body = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string)
-    expect(body.max_tokens).toBe(2048)
+    // An app-invented cap truncates reasoning models mid-thought; the
+    // provider's own limit is the model's.
+    expect(body).not.toHaveProperty('max_tokens')
   })
 
   it('respects FLOW_JOB_MAX_TOKENS env override', async () => {
@@ -1920,7 +1922,7 @@ describe('per-attempt call timeout', () => {
     return { id: 'm1', name: 'a', enabled: true, base_url: 'https://example.invalid', model: 'a', api_key: 'k', ...over }
   }
 
-  it('arms the per-attempt abort timer at 45s by default, not 20s', async () => {
+  it('arms the per-attempt abort timer at 180s by default, not 20s', async () => {
     // 20s predates the DEFAULT_MAX_TOKENS=2048 cap and cut off legitimate
     // slow generations, which were then reported to the user as empty
     // responses. It was never what made a failing model cheap: measured
@@ -1931,17 +1933,17 @@ describe('per-attempt call timeout', () => {
 
     const result = await callAI('sys', 'user')
     expect(result.content).toBe('ok')
-    expect(delays).toContain(45_000)
+    expect(delays).toContain(180_000)
     expect(delays).not.toContain(20_000)
   })
 
-  it('arms 45s on every call that does not pass a timeout of its own', async () => {
+  it('arms 180s on every call that does not pass a timeout of its own', async () => {
     // The four real call sites (keyword extraction, verify, score, tailor)
     // each pass the constant explicitly rather than relying on the default
     // parameter — that they do is pinned by the grep guard below, and
     // what matters here is that no call site silently reintroduces a
     // different number: three calls at the three temperatures those sites
-    // use all arm 45s.
+    // use all arm 180s.
     vi.spyOn(database, 'listApiModels').mockReturnValue([modelConfig()])
     const fetchMock = vi.fn(async () => okResponse())
     vi.stubGlobal('fetch', fetchMock)
@@ -1950,7 +1952,7 @@ describe('per-attempt call timeout', () => {
     await callAI('sys', 'user1', 0.3)
     await callAI('sys', 'user2', 0.7)
     await callAI('sys', 'user3', 0.2)
-    expect(delays).toEqual([45_000, 45_000, 45_000])
+    expect(delays).toEqual([180_000, 180_000, 180_000])
   })
 
   it('honours a model-level timeout_ms over the default', async () => {
@@ -1962,7 +1964,7 @@ describe('per-attempt call timeout', () => {
 
     await callAI('sys', 'user')
     expect(delays).toEqual([90_000])
-    expect(delays).not.toContain(45_000)
+    expect(delays).not.toContain(180_000)
   })
 
   it('resolves the timeout per model, not per call, across a rotation', async () => {
@@ -1982,7 +1984,7 @@ describe('per-attempt call timeout', () => {
 
     const result = await callAI('sys', 'user')
     expect(result.content).toBe('ok')
-    expect(delays).toEqual([90_000, 45_000])
+    expect(delays).toEqual([90_000, 180_000])
   })
 
   it('clamps a finite timeout_ms above the 10-minute ceiling', async () => {
@@ -2007,7 +2009,7 @@ describe('per-attempt call timeout', () => {
     ['Infinity', Infinity],
     ['-Infinity', -Infinity]
   ]
-  it.each(nonsense)('falls back to the 45s default for a %s timeout_ms', async (_label, timeoutMs) => {
+  it.each(nonsense)('falls back to the 180s default for a %s timeout_ms', async (_label, timeoutMs) => {
     // Trusting a nonsense value is strictly worse than the default:
     // 0 aborts every request on the next tick (the model looks
     // permanently broken) and an hour would wedge the queue behind one
@@ -2020,7 +2022,7 @@ describe('per-attempt call timeout', () => {
 
     const result = await callAI('sys', 'user')
     expect(result.content).toBe('ok')
-    expect(delays).toEqual([45_000])
+    expect(delays).toEqual([180_000])
   })
 
   it('actually aborts on the resolved timeout, and reports it as a timeout', async () => {
@@ -2055,8 +2057,7 @@ describe('per-attempt call timeout', () => {
         { role: 'system', content: 'sys' },
         { role: 'user', content: 'user' }
       ],
-      temperature: 0.7,
-      max_tokens: 2048
+      temperature: 0.7
     })
   })
 })
@@ -2104,7 +2105,7 @@ describe('no bare numeric timeout literal at any callAI call site', () => {
     const src = fs.readFileSync(path.join(__dirname, 'ai.ts'), 'utf-8')
     // One source of truth, and callAI's signature reads from it — a
     // second copy of the number in the signature is the rot this guards.
-    expect(src).toMatch(/const DEFAULT_CALL_TIMEOUT_MS = 45_000/)
+    expect(src).toMatch(/const DEFAULT_CALL_TIMEOUT_MS = 180_000/)
     expect(src).toMatch(/timeoutMs = DEFAULT_CALL_TIMEOUT_MS/)
     // The four call sites that used to carry a literal now name it, and the
     // two that pass the trailing `opts` (manual/automated origin) have to
@@ -2119,7 +2120,7 @@ describe('no bare numeric timeout literal at any callAI call site', () => {
 // The timeout cooldown.
 //
 // tryModels arms the abort timer PER MODEL, so a model that hangs burns
-// its whole per-attempt budget (DEFAULT_CALL_TIMEOUT_MS, 45s by default,
+// its whole per-attempt budget (DEFAULT_CALL_TIMEOUT_MS, 180s by default,
 // or its own `timeout_ms`) and returns nothing at all. It used to be
 // handed a flat 5s cooldown for that — shorter than the gap between any
 // two queue items — so the hung model was eligible again on the very
@@ -2262,26 +2263,26 @@ describe('timeout cooldown', () => {
 
     const first = attempt('item-1')
     await settle()
-    await vi.advanceTimersByTimeAsync(45_000)
+    await vi.advanceTimersByTimeAsync(180_000)
     expectTimedOut(await first, 'hang')
     expect(fetchMock).toHaveBeenCalledTimes(1)
 
     // The next queue item. This is the whole point: the old flat 5s
     // cooldown had always expired by the time the next item could be
-    // picked up, so this model was walked again and burned another 45s.
+    // picked up, so this model was walked again and burned another 180s.
     // It is now skipped as unavailable and the item fails without a
     // request going out at all.
     await expectSkipped('item-2', 1)
 
     // ... and it is a cooldown, not a circuit break: the model is walked
-    // again once the cooldown ends (45s, not the 1h a 401/402/404 earns).
-    await vi.advanceTimersByTimeAsync(44_999)
+    // again once the cooldown ends (180s, not the 1h a 401/402/404 earns).
+    await vi.advanceTimersByTimeAsync(179_999)
     await expectSkipped('item-3', 1)
     await vi.advanceTimersByTimeAsync(1)
     const walkedAgain = attempt('item-4')
     await settle()
     expect(fetchMock).toHaveBeenCalledTimes(2)
-    await vi.advanceTimersByTimeAsync(45_000)
+    await vi.advanceTimersByTimeAsync(180_000)
     expectTimedOut(await walkedAgain, 'hang')
   })
 
@@ -2292,11 +2293,11 @@ describe('timeout cooldown', () => {
     ])
     vi.stubGlobal('fetch', hangUntilAbort())
 
-    // 45s — the budget the model just burned — then 90s, then 180s, then
-    // 360s clamped to the 5 minute cap, and capped from there on. A model
+    // 180s — the budget the model just burned — then 360s clamped to the
+    // 5 minute cap, and capped from there on. A model
     // could abort at the full timeout forever and never get louder, which
     // is what the flat 5s allowed.
-    await walkRungs([45_000, 90_000, 180_000, 300_000, 300_000, 300_000], abortsAfter(45_000))
+    await walkRungs([180_000, 300_000, 300_000, 300_000, 300_000, 300_000], abortsAfter(180_000))
   })
 
   it('scales the cooldown off a model-level timeout_ms instead of the 45s default', async () => {
@@ -2308,9 +2309,8 @@ describe('timeout cooldown', () => {
 
     // The cooldown is the budget this model actually burned: 90s, then
     // 180s, then 360s clamped to the same 5 minute cap. Scaling off
-    // DEFAULT_CALL_TIMEOUT_MS instead would have cooled it for 45s — half
-    // the time it was just left hanging — and the cap would sit below a
-    // single one of its attempts.
+    // DEFAULT_CALL_TIMEOUT_MS instead would have cooled it for 180s, twice
+    // the time it was just left hanging.
     await walkRungs([90_000, 180_000, 300_000], abortsAfter(90_000, 'slow'))
   })
 
@@ -2328,12 +2328,13 @@ describe('timeout cooldown', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
 
-    // Two aborts, 45s of cooldown and then 90s, so the model is two rungs
-    // deep when it recovers and a stale entry would be unmistakable below.
-    for (const [step, cooldown] of [45_000, 90_000].entries()) {
+    // Two aborts, 180s of cooldown and then 300s (doubled, clamped), so the
+    // model is two rungs deep when it recovers and a stale entry would be
+    // unmistakable below.
+    for (const [step, cooldown] of [180_000, 300_000].entries()) {
       const pending = attempt(`item-${step}`)
       await settle()
-      await vi.advanceTimersByTimeAsync(45_000)
+      await vi.advanceTimersByTimeAsync(180_000)
       expectTimedOut(await pending, 'flaky')
       // Ride the cooldown out so the next abort is a fresh walk.
       await vi.advanceTimersByTimeAsync(cooldown)
@@ -2350,31 +2351,31 @@ describe('timeout cooldown', () => {
     expect(fetchMock).toHaveBeenCalledTimes(4)
 
     // The entry itself was deleted, not merely its nextAvailableAt: the
-    // next timeout starts the ladder over at one rung (45s). Had the
-    // counter survived, this would be the third rung (180s).
+    // next timeout starts the ladder over at one rung (180s). Had the
+    // counter survived, this would be the third rung (300s).
     broken = true
     const brokeAgain = attempt('broke-again')
     await settle()
-    await vi.advanceTimersByTimeAsync(45_000)
+    await vi.advanceTimersByTimeAsync(180_000)
     expectTimedOut(await brokeAgain, 'flaky')
     const walked = vi.mocked(fetch).mock.calls.length
     await expectSkipped('next-item', walked)
-    // One rung, not the third: still cooling a millisecond before 45s
-    // has passed, and available again on the 45s mark.
-    await vi.advanceTimersByTimeAsync(44_999)
+    // One rung, not the third: still cooling a millisecond before 180s
+    // has passed, and available again on the 180s mark.
+    await vi.advanceTimersByTimeAsync(179_999)
     await expectSkipped('pre-cooldown-end', walked)
     await vi.advanceTimersByTimeAsync(1)
     const afterCooldown = attempt('after-cooldown')
     await settle()
     expect(vi.mocked(fetch).mock.calls.length).toBe(walked + 1)
-    await vi.advanceTimersByTimeAsync(45_000)
+    await vi.advanceTimersByTimeAsync(180_000)
     expectTimedOut(await afterCooldown, 'flaky')
   })
 
   it('leaves the 429 ladder alone: 15s doubling, 10 minute cap', async () => {
     // Not the branch under change, and pinned deliberately: if the
     // proportional timeout cooldown had leaked into the rate-limit path a
-    // 429 would now cost 45s, then 5 minutes, for a provider that told us
+    // 429 would now cost 180s, then 5 minutes, for a provider that told us
     // exactly how long to wait.
     vi.useFakeTimers()
     vi.spyOn(database, 'listApiModels').mockReturnValue([
@@ -2414,7 +2415,7 @@ describe('timeout cooldown', () => {
       expectAllFailed(await attempt('item-1'))
       expect(fetchMock).toHaveBeenCalledTimes(1)
 
-      // An hour — not 5 minutes, and not 45s. A dead key stays dead, and
+      // An hour — not 5 minutes, and not 180s. A dead key stays dead, and
       // the breaker keeps an order of magnitude above the timeout cap.
       await vi.advanceTimersByTimeAsync(60 * 60 * 1000 - 1)
       await expectSkipped(`pre-hour-${status}`, 1)

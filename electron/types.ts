@@ -200,8 +200,9 @@ export interface ApiModelConfig {
   api_key: string
   model: string
   enabled?: boolean
-  // Per-model token budget override. Falls back to FLOW_JOB_MAX_TOKENS env,
-  // then DEFAULT_MAX_TOKENS (2048) in ai.ts.
+  // Per-model token budget override. Falls back to FLOW_JOB_MAX_TOKENS env;
+  // with neither set, ai.ts sends no max_tokens and the provider's own limit
+  // applies.
   max_tokens?: number
   // Per-model per-attempt HTTP timeout in ms. Falls back to
   // DEFAULT_CALL_TIMEOUT_MS (45000) in ai.ts. Optional and additive: no

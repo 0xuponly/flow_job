@@ -382,25 +382,38 @@ export function looksLikeHarvardCv(content: string): boolean {
   return true
 }
 
-const DEFAULT_MAX_TOKENS = 2048
+// Output budget for one model attempt.
+//
+// Nothing is sent unless the user asked for a number: `max_tokens` is
+// omitted by default so the provider/model applies its own limit. A fixed
+// app-side value is a cap the model did not choose, and with reasoning
+// models the tokens it counts (hidden reasoning + answer) it truncates the
+// answer long before the model is done. FLOW_JOB_MAX_TOKENS or a per-model
+// `max_tokens` still sets one deliberately.
+function getMaxTokens(model?: ApiModelConfig): number | undefined {
+  const env = Number(process.env.FLOW_JOB_MAX_TOKENS)
+  if (Number.isFinite(env) && env > 0) return env
+  if (model?.max_tokens && Number.isFinite(model.max_tokens) && model.max_tokens > 0) {
+    return model.max_tokens
+  }
+  return undefined
+}
 
 // Per-attempt HTTP timeout for one model's chat/completions request.
-// 45s covers a full 2048-token generation (DEFAULT_MAX_TOKENS) on a slow
-// free-tier model, so a healthy-but-slow model is never cut off mid-answer
-// and then misreported to the user as an empty response.
 //
-// The previous 20s was picked before DEFAULT_MAX_TOKENS was capped at
-// 2048, and it was never what made a failing model cheap: measured
-// billing-error (402) responses come back in ~3.5s and rate limits (429)
-// in well under a second, both far inside any timeout. The timeout only
-// ever bounded genuinely slow generation.
+// With no app-side output cap (see `getMaxTokens`), this is the only bound
+// on a generation the app starts, so it is sized to be generous: three
+// minutes is past any real CV or cover letter at free-tier speeds, and a
+// reasoning model gets time to finish thinking and still write an answer.
 //
 // Applies PER MODEL per attempt, so a rotation of N models that all hang
-// costs up to N * this. At 11 models that is 8m15s per attempt, up from
-// 3m40s at 20s — accepted deliberately, because a generation cut off at
-// 20s is indistinguishable from an empty one by the time the user sees
-// the error.
-const DEFAULT_CALL_TIMEOUT_MS = 45_000
+// costs up to N * this. That is accepted deliberately: failing providers
+// (402, 429, refused connections) answer in seconds, so the timeout only
+// ever bounds genuinely slow generation, and a model cut off mid-answer is
+// indistinguishable from an empty one by the time the user sees the error.
+// A per-model `timeout_ms` still overrides it, and is clamped to
+// MAX_CALL_TIMEOUT_MS below.
+const DEFAULT_CALL_TIMEOUT_MS = 180_000
 
 // Ceiling for a model-configured `timeout_ms`. 10 minutes is far past any
 // real generation; it exists so a fat-fingered or hostile config cannot
@@ -416,15 +429,6 @@ const RERANK_MODEL_PATTERNS = [/rerank/i]
 
 function isRerankModel(slug: string): boolean {
   return RERANK_MODEL_PATTERNS.some((p) => p.test(slug))
-}
-
-function getMaxTokens(model?: ApiModelConfig): number {
-  const env = Number(process.env.FLOW_JOB_MAX_TOKENS)
-  if (Number.isFinite(env) && env > 0) return env
-  if (model?.max_tokens && Number.isFinite(model.max_tokens) && model.max_tokens > 0) {
-    return model.max_tokens
-  }
-  return DEFAULT_MAX_TOKENS
 }
 
 // Per-model timeout for one attempt. An optional `timeout_ms` on the model
@@ -1059,8 +1063,8 @@ function recordModelFailure(
   modelHealth.set(key, health)
 }
 
-function coalesceKey(systemPrompt: string, userPrompt: string, temperature: number, maxTokens: number): string {
-  return `${hashString(systemPrompt)}:${hashString(userPrompt)}:${temperature}:${maxTokens}`
+function coalesceKey(systemPrompt: string, userPrompt: string, temperature: number, maxTokens: number | undefined): string {
+  return `${hashString(systemPrompt)}:${hashString(userPrompt)}:${temperature}:${maxTokens ?? 'provider-default'}`
 }
 
 const inFlightRequests = new Map<string, Promise<CallAIResult>>()
@@ -1106,6 +1110,7 @@ async function tryModels(
     // model being tried, and the rotation below may try several with
     // different ones.
     const attemptTimeoutMs = getCallTimeoutMs(model, timeoutMs)
+    const requestMaxTokens = getMaxTokens(model)
 
     // Opt-in per-request trace. Set FLOW_JOB_DEBUG_AI=1 in the shell before
     // launching the app to enable; the cost when disabled is one string
@@ -1118,7 +1123,7 @@ async function tryModels(
       // per request is the right place for "and this is what it has cost".
       const spent = providerBudget(providerKey(model))
       log.ai.info(
-        `[ai] req name="${model.name}" host=${hostOf(model.base_url)} key=${fingerprintKey(model.api_key)} modelId=${model.model} max_tokens=${getMaxTokens(model)} timeout_ms=${attemptTimeoutMs} spend=${spent.used}/${spent.cap} body=${redactBody('')}`
+        `[ai] req name="${model.name}" host=${hostOf(model.base_url)} key=${fingerprintKey(model.api_key)} modelId=${model.model} max_tokens=${requestMaxTokens ?? '<provider default>'} timeout_ms=${attemptTimeoutMs} spend=${spent.used}/${spent.cap} body=${redactBody('')}`
       )
     }
     // -----------------------------------------------------------------
@@ -1191,7 +1196,10 @@ async function tryModels(
             { role: 'user', content: userPrompt }
           ],
           temperature,
-          max_tokens: getMaxTokens(model)
+          // Omitted unless the user set a budget: the provider's own limit
+          // is the model's, and an app-invented number truncates reasoning
+          // models mid-thought.
+          ...(requestMaxTokens === undefined ? {} : { max_tokens: requestMaxTokens })
         })
       })
       clearTimeout(timer)
