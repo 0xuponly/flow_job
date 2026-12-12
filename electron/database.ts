@@ -1472,11 +1472,20 @@ export function updateDocument(id: number, title: string, content: string): Docu
  * the document no longer exists (deleted by the user while the LLM call
  * was in flight) — the caller must not fall back to inserting.
  */
-export function setDocumentContent(id: number, content: string): Document | null {
+export function setDocumentContent(id: number, content: string, modelUsed?: string | null): Document | null {
   const s = loadStore()
   const idx = s.documents.findIndex((d) => d.id === id)
   if (idx === -1) return null
-  s.documents[idx] = { ...s.documents[idx], content, updated_at: now() }
+  s.documents[idx] = {
+    ...s.documents[idx],
+    content,
+    // Keep the recorded model when the caller does not know, replace it when
+    // it does (including with null: a fallback answer has no model to name).
+    // The row may predate the field entirely, which is why this is a spread
+    // and not an assignment to a known-present key.
+    ...(modelUsed === undefined ? {} : { model_used: modelUsed }),
+    updated_at: now()
+  }
   persistStore()
   return s.documents[idx]
 }

@@ -455,6 +455,8 @@ export interface TailorRequest {
 export interface TailorResult {
   content: string
   document_id: number
+  /** The configured model that produced the content, if one answered. */
+  modelUsed: string | null
 }
 
 export type WorkType = 'any' | 'remote' | 'hybrid' | 'in_office'

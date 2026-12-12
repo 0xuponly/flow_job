@@ -801,7 +801,7 @@ async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
           docType,
           getJob(item.jobId)?.description ?? ''
         )
-        setDocumentContent(result.document_id, sanitized.content)
+        setDocumentContent(result.document_id, sanitized.content, result.modelUsed)
 
         // DOC-DERIVED STATUS. `recomputeJobStatusFromDocs` is the only thing
         // that moves a job out of Sourced, and until now the per-unit cases

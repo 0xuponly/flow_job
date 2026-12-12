@@ -333,6 +333,71 @@ describe('callAI model pool hygiene', () => {
     const body = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string)
     expect(body.max_tokens).toBe(512)
   })
+
+  it('logs a success line with the model, host and origin, and no content', async () => {
+    vi.spyOn(database, 'listApiModels').mockReturnValue([
+      { id: 1, name: 'chat', enabled: true, base_url: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o-mini', api_key: 'sk-secret-key' } as any
+    ])
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      choices: [{ message: { content: 'the answer' } }],
+      usage: { prompt_tokens: 11, completion_tokens: 22 }
+    }), { status: 200 })))
+    const { log } = await import('./logger')
+    const info = vi.spyOn(log.ai, 'info')
+
+    await callAI('sys', 'user')
+
+    const success = info.mock.calls.map((c) => String(c[0])).find((l) => l.includes('[ai] success'))
+    expect(success).toBeDefined()
+    expect(success).toContain('name="chat"')
+    expect(success).toContain('host=openrouter.ai')
+    expect(success).toContain('origin=automated')
+    expect(success).toContain('completion_tokens=22')
+    // The line is about the call, never its content or credential.
+    expect(success).not.toContain('the answer')
+    expect(success).not.toContain('sk-secret-key')
+  })
+
+})
+
+describe('callAI response shapes', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
+    resetModelHealth()
+    delete process.env.FLOW_JOB_MAX_TOKENS
+  })
+
+  function oneModel() {
+    vi.spyOn(database, 'listApiModels').mockReturnValue([
+      { id: 1, name: 'm', enabled: true, base_url: 'https://openrouter.ai/api/v1', model: 'm', api_key: 'k' } as any
+    ])
+  }
+
+  it('reads a Responses-shaped body returned for a chat request', async () => {
+    // A Responses-native model behind a translating gateway can hand the
+    // Chat Completions caller a Responses body. The text is present; it is
+    // just not under choices[0].message.content.
+    oneModel()
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      output: [
+        { type: 'reasoning', content: [] },
+        { type: 'message', content: [{ type: 'output_text', text: 'hello ' }, { type: 'output_text', text: 'world' }] }
+      ]
+    }), { status: 200 })))
+
+    const result = await callAI('sys', 'user')
+    expect(result.content).toBe('hello world')
+  })
+
+  it('joins array content parts', async () => {
+    oneModel()
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      choices: [{ message: { content: [{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }] } }]
+    }), { status: 200 })))
+
+    const result = await callAI('sys', 'user')
+    expect(result.content).toBe('ab')
+  })
 })
 
 describe('callAI resilient failover', () => {

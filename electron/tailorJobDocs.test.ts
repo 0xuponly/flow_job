@@ -22,7 +22,7 @@ vi.mock('./ai', () => {
     tailorDocument: vi.fn(async (req: { document_type: 'cv' | 'cover_letter' }) => ({
       content: `mocked ${req.document_type} content`,
       document_id: req.document_type === 'cv' ? 10 : 11,
-      model_used: 'mock',
+      modelUsed: 'mock',
     })),
   }
 })
@@ -71,7 +71,7 @@ beforeEach(() => {
   mockedTailorDocument.mockImplementation(async (req) => ({
     content: `mocked ${req.document_type} content`,
     document_id: req.document_type === 'cv' ? 10 : 11,
-    model_used: 'mock',
+    modelUsed: 'mock',
   }))
   mockedGetJob.mockImplementation((id: number) => ({
     id, title: 't', company: 'c', description: 'd', score: 0.8
@@ -96,12 +96,15 @@ describe('tailorJobDocsForJob', () => {
     await tailorJobDocsForJob(1)
     expect(mockedSetDocumentContent).toHaveBeenCalledTimes(2)
     expect(mockedSetDocumentContent.mock.calls.map(([id]) => id).sort()).toEqual([10, 11])
+    // The model that wrote each document travels with the content write,
+    // so a row rebuilt in place keeps naming its producer.
+    expect(mockedSetDocumentContent.mock.calls.map(([, , model]) => model)).toEqual(['mock', 'mock'])
   })
 
   it('CV fails, CL succeeds: only the CL row is written, lastError set, status NOT flipped', async () => {
     mockedTailorDocument.mockImplementation(async (req) => {
       if (req.document_type === 'cv') throw new Error('cv down')
-      return { content: 'mocked cover_letter content', document_id: 11, model_used: 'mock' }
+      return { content: 'mocked cover_letter content', document_id: 11, modelUsed: 'mock' }
     })
     const result = await tailorJobDocsForJob(1)
     // A failed document left no row at all, so there is nothing to write.

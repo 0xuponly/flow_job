@@ -1212,8 +1212,64 @@ async function tryModels(
           choices: {
             message: { content: string; reasoning_content?: unknown }
           }[]
+          usage?: {
+            prompt_tokens?: number
+            completion_tokens?: number
+            completion_tokens_details?: { reasoning_tokens?: number }
+          }
         }
-        content = data.choices[0]?.message?.content ?? null
+        const rawContent = data.choices?.[0]?.message?.content as unknown
+        // Content is normally a string, but a gateway translating from
+        // another protocol can hand back an array of parts.
+        content = Array.isArray(rawContent)
+          ? rawContent
+              .map((part) => (typeof part === 'string' ? part : ((part as { text?: string })?.text ?? '')))
+              .join('')
+          : ((rawContent as string | null | undefined) ?? null)
+        // A Responses-native model can answer a Chat Completions request
+        // with a Responses-shaped body (output_text, or output[].content[].
+        // text). The text is right there; reading only choices[] would
+        // report it as an empty response.
+        if (!content) {
+          const responsesShaped = data as unknown as {
+            output_text?: unknown
+            output?: { content?: { text?: unknown }[] }[]
+          }
+          if (typeof responsesShaped.output_text === 'string') {
+            content = responsesShaped.output_text
+          } else if (Array.isArray(responsesShaped.output)) {
+            const text = responsesShaped.output
+              .flatMap((item) => item?.content ?? [])
+              .map((part) => (typeof part?.text === 'string' ? part.text : ''))
+              .join('')
+            if (text) content = text
+          }
+        }
+        // Shape-only diagnostic for an empty answer: never the prompt or
+        // the answer, but enough to tell the causes apart -- the model
+        // truncated inside its reasoning (finish_reason=length with
+        // reasoning tokens), it answered only in a reasoning channel, or
+        // the body is not a Chat Completions body at all (an error object,
+        // or a Responses payload the translation did not flatten). Without
+        // it "empty response" is the same sentence for all of them and the
+        // next step is a guess.
+        if (!content) {
+          const choice = data.choices?.[0] as
+            | { finish_reason?: string; message?: { reasoning_content?: unknown } }
+            | undefined
+          const usage = (data as {
+            usage?: { completion_tokens?: number; completion_tokens_details?: { reasoning_tokens?: number } }
+          }).usage
+          log.ai.warn(
+            '[ai] empty response ' +
+              `name="${model.name}" host=${hostOf(model.base_url)} ` +
+              `choices=${data.choices?.length ?? 0} keys=${Object.keys(data).join(',') || '<none>'} ` +
+              `finish_reason=${choice?.finish_reason ?? '<none>'} ` +
+              `completion_tokens=${usage?.completion_tokens ?? '<none>'} ` +
+              `reasoning_tokens=${usage?.completion_tokens_details?.reasoning_tokens ?? '<none>'} ` +
+              `reasoning_content=${choice?.message?.reasoning_content ? 'present' : 'absent'}`
+          )
+        }
         // A provider that is out of credit answers HTTP 200 with a
         // plaintext billing/quota notice in `content`, not a model
         // answer. Measured: 337 of 353 parse-failure log lines in
@@ -1267,6 +1323,17 @@ async function tryModels(
         if (content) {
           modelUsed = model.name || model.model
           recordModelSuccess(model)
+          // One line per answered request, alongside the failure lines: the
+          // log used to record only what went wrong, so "did the AI run at
+          // all, and on which model" was unanswerable from it. Shape and
+          // timing only - never the prompt, the answer or the key.
+          log.ai.info(
+            `[ai] success name="${model.name}" host=${hostOf(model.base_url)} modelId=${model.model} ` +
+            `prompt_tokens=${data.usage?.prompt_tokens ?? '<none>'} ` +
+            `completion_tokens=${data.usage?.completion_tokens ?? '<none>'} ` +
+            `reasoning_tokens=${data.usage?.completion_tokens_details?.reasoning_tokens ?? '<none>'} ` +
+            `origin=${manual ? 'manual' : 'automated'}`
+          )
           break
         }
         if (!validateResponse || errors.length === 0) {
@@ -1885,11 +1952,11 @@ ${request.document_type === 'cover_letter' ? 'Write a tailored cover letter.' : 
       content,
       modelUsed || undefined
     )
-    if (rebuilt) return { content, document_id: rebuilt.id }
+    if (rebuilt) return { content, document_id: rebuilt.id, modelUsed }
     // The document was deleted while the LLM call was in flight.
     // Writing a replacement would resurrect it behind the user's back,
     // so this is a no-op the caller can treat as "nothing to store".
-    return { content, document_id: request.document_id }
+    return { content, document_id: request.document_id, modelUsed }
   }
 
   const doc = createDocument(
@@ -1901,7 +1968,7 @@ ${request.document_type === 'cover_letter' ? 'Write a tailored cover letter.' : 
     modelUsed || undefined
   )
 
-  return { content, document_id: doc.id }
+  return { content, document_id: doc.id, modelUsed }
 }
 
 function generateFallbackDocument(

@@ -534,7 +534,7 @@ describe('F2: the manual generation path stores the SANITIZED text', () => {
 
     const { readFileSync } = await import('node:fs')
     expect(readFileSync('electron/main.ts', 'utf8')).toMatch(
-      /const stored = db\.setDocumentContent\(result\.document_id, sanitized\.content\)\n\s*return \{ content: sanitized\.content, document_id: stored\?\.id \?\? result\.document_id \}/
+      /const stored = db\.setDocumentContent\(result\.document_id, sanitized\.content, result\.modelUsed\)\n\s*return \{ content: sanitized\.content, document_id: stored\?\.id \?\? result\.document_id \}/
     )
   })
 
@@ -681,13 +681,13 @@ describe('F2: exactly one sanitization per generation, on every lane', () => {
     // `cvContent` / `clContent`, so it is matched on its own shape rather
     // than forced to rename working code for a test.
     expect(readFileSync('electron/aiQueue.ts', 'utf8')).toMatch(
-      /setDocumentContent\(result\.document_id, sanitized\.content\)/
+      /setDocumentContent\(result\.document_id, sanitized\.content, result\.modelUsed\)/
     )
     expect(readFileSync('electron/main.ts', 'utf8')).toMatch(
-      /setDocumentContent\(result\.document_id, sanitized\.content\)/
+      /setDocumentContent\(result\.document_id, sanitized\.content, result\.modelUsed\)/
     )
     expect(both).toMatch(
-      /const cvContent =[\s\S]*?sanitizeDocument\(cv\.result\.content, 'cv', jobDescription\)\.content[\s\S]*?setDocumentContent\(cv\.result!\.document_id, cvContent\)/
+      /const cvContent =[\s\S]*?sanitizeDocument\(cv\.result\.content, 'cv', jobDescription\)\.content[\s\S]*?setDocumentContent\(cv\.result!\.document_id, cvContent, cv\.result!\.modelUsed\)/
     )
   })
 

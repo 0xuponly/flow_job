@@ -152,8 +152,8 @@ export async function tailorJobDocsForJob(jobId: number, opts?: AiCallOptions): 
     cv.result ? sanitizeDocument(cv.result.content, 'cv', jobDescription).content : null
   const clContent =
     cl.result ? sanitizeDocument(cl.result.content, 'cover_letter', jobDescription).content : null
-  const cvId = cvContent ? (setDocumentContent(cv.result!.document_id, cvContent)?.id ?? 0) : 0
-  const clId = clContent ? (setDocumentContent(cl.result!.document_id, clContent)?.id ?? 0) : 0
+  const cvId = cvContent ? (setDocumentContent(cv.result!.document_id, cvContent, cv.result!.modelUsed)?.id ?? 0) : 0
+  const clId = clContent ? (setDocumentContent(cl.result!.document_id, clContent, cl.result!.modelUsed)?.id ?? 0) : 0
 
   // A REFUSAL, and nothing built. This is the case that used to be
   // swallowed: `timed` returned `{ result: null, error }` like any other

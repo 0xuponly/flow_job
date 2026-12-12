@@ -317,7 +317,7 @@ async function tailorAndSanitize(
     docType,
     db.getJob(request.job_id)?.description ?? ''
   )
-  const stored = db.setDocumentContent(result.document_id, sanitized.content)
+  const stored = db.setDocumentContent(result.document_id, sanitized.content, result.modelUsed)
   return { content: sanitized.content, document_id: stored?.id ?? result.document_id }
 }
 
