@@ -2427,3 +2427,42 @@ describe('timeout cooldown', () => {
     }
   })
 })
+
+describe('OpenCode Go requests', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
+    resetModelHealth()
+  })
+
+  it('sends an OpenCode Go session id, which the gateway requires', async () => {
+    // Go answers MissingSessionID (HTTP 400) before routing to a model
+    // when x-opencode-session is absent, so without this header every Go
+    // call fails no matter how much usage is left on the plan.
+    vi.spyOn(database, 'listApiModels').mockReturnValue([
+      { id: 1, name: 'go', enabled: true, base_url: 'https://opencode.ai/inference/go/openai/v1', model: 'subq-savant-1.4-free', api_key: 'k' } as any
+    ])
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      choices: [{ message: { content: 'ok' } }]
+    }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await callAI('sys', 'user')
+    const init = fetchMock.mock.calls[0][1] as RequestInit
+    const headers = init.headers as Record<string, string>
+    expect(headers['x-opencode-session']).toMatch(/^ses_[0-9a-f]{32}$/)
+  })
+
+  it('does not send the Go session id to other providers', async () => {
+    vi.spyOn(database, 'listApiModels').mockReturnValue([
+      { id: 1, name: 'router', enabled: true, base_url: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o-mini', api_key: 'k' } as any
+    ])
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      choices: [{ message: { content: 'ok' } }]
+    }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await callAI('sys', 'user')
+    const headers = (fetchMock.mock.calls[0][1] as RequestInit).headers as Record<string, string>
+    expect(headers['x-opencode-session']).toBeUndefined()
+  })
+})

@@ -14,6 +14,7 @@ import {
   MIN_PROVIDER_CALL_CAP,
   PROVIDER_SPEND_WINDOW_MS
 } from './database'
+import { randomUUID } from 'crypto'
 import type { ApiModelConfig, FitBreakdown, Job, KeywordCategory, KeywordEntry, KeywordResult, KeywordSource, RuleCheck, TailorRequest, TailorResult, VerificationResult } from './types'
 import { createDocument, getJob, replaceDocumentContent } from './database'
 import { readFileSync } from 'fs'
@@ -1173,6 +1174,8 @@ async function tryModels(
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' }
       if (model.api_key) headers['Authorization'] = `Bearer ${model.api_key}`
+      const goSession = openCodeGoSession(model.base_url)
+      if (goSession) headers['x-opencode-session'] = goSession
       const abort = new AbortController()
       const timer = setTimeout(() => abort.abort(), attemptTimeoutMs)
       // Honor an external abort (e.g. scan cancel) so the in-flight
@@ -1443,6 +1446,29 @@ export function withAiOperation<T>(fn: () => Promise<T>): Promise<T> {
     () => undefined
   )
   return run
+}
+
+/**
+ * The `x-opencode-session` value OpenCode Go requires, or null for every
+ * other endpoint.
+ *
+ * Go routes by conversation and answers HTTP 400 MissingSessionID before
+ * it ever reaches a model when the header is absent — a failure that
+ * looks like a bad model or a rate limit but is neither. The id only has
+ * to be stable within one conversation, and every call here is a
+ * one-shot conversation (system + user, no turn history), so a fresh id
+ * per call is the honest value; there is nothing later for it to match.
+ */
+function openCodeGoSession(baseUrl: string): string | null {
+  let url: URL
+  try {
+    url = new URL(baseUrl)
+  } catch {
+    return null
+  }
+  if (url.hostname.toLowerCase() !== 'opencode.ai') return null
+  const segments = url.pathname.toLowerCase().split('/').filter(Boolean)
+  return segments.includes('go') ? `ses_${randomUUID().replace(/-/g, '')}` : null
 }
 
 export async function callAI(
