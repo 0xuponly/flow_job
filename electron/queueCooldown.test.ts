@@ -582,11 +582,11 @@ describe('a row parked on a spent cap is not a row waiting for a provider', () =
    */
   async function mixedQueue(): Promise<{ cooling: number; capped: number; both: number }> {
     // Heat the pool with one real rotation AND exhaust the budget with the
-    // same three calls: the harness models share a base URL, so they share
-    // one ledger bucket, and a 429 rotation spends exactly MODEL_COUNT of
-    // it. A cap of MODEL_COUNT is therefore a full bucket with a pool that
-    // is cooling, which is the state a later row is refused in.
-    updateSettings({ provider_call_cap: MODEL_COUNT })
+    // same calls: each harness model has its own ledger bucket now (the cap
+    // is per model), and a 429 rotation spends one call in each. A cap of 1
+    // is therefore a full bucket per model with a pool that is cooling,
+    // which is the state a later row is refused in.
+    updateSettings({ provider_call_cap: 1 })
     stubProvider(429)
     await spendOneCallPerModel()
     expect(fetchCalls, 'the rotation walked the whole pool').toBe(MODEL_COUNT)
@@ -675,7 +675,7 @@ describe('a row parked on a spent cap is not a row waiting for a provider', () =
     // And the badge is the same two numbers, in words, above the list.
     const lines = blockedBannerLines(state, rows.length === 0, Date.now())
     expect(lines!.detail).toContain('1 queued task is waiting for an available AI provider')
-    expect(lines!.detail).toContain('2 queued tasks are paused on a provider\'s daily call cap')
+    expect(lines!.detail).toContain('2 queued tasks are paused on a provider\'s call cap')
   })
 
   it('still tells the two apart after the budget frees but the provider has not', async () => {
@@ -698,7 +698,7 @@ describe('a row parked on a spent cap is not a row waiting for a provider', () =
       .toHaveLength(state.pausedCapRows)
 
     const detail = blockedBannerLines(state, false, Date.now())!.detail
-    expect(detail).toContain('2 queued tasks are paused on a provider\'s daily call cap')
+    expect(detail).toContain('2 queued tasks are paused on a provider\'s call cap')
     // Exactly one moment on screen, and it is the app's own re-probe: the
     // cap clause carries no time at all, so no budget can be dated here.
     const moments = detail.match(/\d+[smh]\b/g) ?? []

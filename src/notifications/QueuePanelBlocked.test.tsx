@@ -65,7 +65,7 @@ function parked(overrides: Partial<HeldView> = {}): HeldView {
 }
 
 /** The provider's own words about a spent daily budget, as the row carries them. */
-const CAP_ERROR = 'Anthropic daily call cap reached (100/100 used). Resets 2026-10-06T09:00:00Z.'
+const CAP_ERROR = 'Anthropic call cap reached (100/100 used). Resets 2026-10-06T09:00:00Z.'
 
 function blocked(overrides: Partial<AIQueueBlockedState> = {}): AIQueueBlockedState {
   return {
@@ -299,7 +299,7 @@ describe('a mixed queue is reported as a mixed queue', () => {
   it('names both causes, and counts each of them', () => {
     const lines = blockedBannerLines(waiting(1, 3), false, now)
     expect(lines!.detail).toBe(
-      '1 queued task is waiting for an available AI provider, and 3 queued tasks are paused on a provider\'s daily call cap. Checking again in 10m (best effort).'
+      '1 queued task is waiting for an available AI provider, and 3 queued tasks are paused on a provider\'s call cap. Checking again in 10m (best effort).'
     )
   })
 
@@ -309,14 +309,14 @@ describe('a mixed queue is reported as a mixed queue', () => {
     // AI provider right now" used to sit directly above those five rows.
     const lines = blockedBannerLines(waiting(0, 5), false, now)
     expect(lines!.detail).toBe(
-      '5 queued tasks are paused on a provider\'s daily call cap. Checking again in 10m (best effort).'
+      '5 queued tasks are paused on a provider\'s call cap. Checking again in 10m (best effort).'
     )
     expect(lines!.detail).not.toMatch(/no queued task/i)
   })
 
   it('pluralises both halves from their own counts', () => {
     expect(blockedBannerLines(waiting(3, 1), false, now)!.detail).toBe(
-      '3 queued tasks are waiting for an available AI provider, and 1 queued task is paused on a provider\'s daily call cap. Checking again in 10m (best effort).'
+      '3 queued tasks are waiting for an available AI provider, and 1 queued task is paused on a provider\'s call cap. Checking again in 10m (best effort).'
     )
     expect(blockedBannerLines(waiting(1, 1), false, now)!.detail).toContain('1 queued task is waiting')
   })
@@ -338,7 +338,7 @@ describe('a mixed queue is reported as a mixed queue', () => {
     for (const pausedCapRows of [1, 5]) {
       const detail = blockedBannerLines(waiting(0, pausedCapRows), false, now)!.detail
       expect(detail, `${pausedCapRows} cap rows`).toBe(
-        `${pausedCapRows} queued task${pausedCapRows === 1 ? ' is' : 's are'} paused on a provider's daily call cap. Checking again in 10m (best effort).`
+        `${pausedCapRows} queued task${pausedCapRows === 1 ? ' is' : 's are'} paused on a provider's call cap. Checking again in 10m (best effort).`
       )
       // Every <number><unit> on screen is the re-probe, so there is no
       // other moment a reader could date the budget by.
@@ -595,7 +595,7 @@ describe('QueuePanel with a blocked app', () => {
     // the agreement the qt-r3 rule asks for: every number in the badge is a
     // number of rows in the thing it expands.
     expect(notice).toHaveTextContent('1 queued task is waiting for an available AI provider')
-    expect(notice).toHaveTextContent('2 queued tasks are paused on a provider\'s daily call cap')
+    expect(notice).toHaveTextContent('2 queued tasks are paused on a provider\'s call cap')
     expect(marked).toBe(1)
     // Neither clause claims the cap rows are waiting for a provider, which
     // is the sentence that made the old count wrong.
@@ -690,7 +690,7 @@ describe('QueuePanel with a blocked app', () => {
     // ...and the banner agrees with it, rather than counting it and
     // attributing it to a provider that is not the reason it is stopped.
     expect(screen.getByTestId('queue-provider-blocked'))
-      .toHaveTextContent('1 queued task is paused on a provider\'s daily call cap')
+      .toHaveTextContent('1 queued task is paused on a provider\'s call cap')
   })
 
   it('does not call a capped row a cooled one when the cooldown is the app-wide news', () => {

@@ -107,7 +107,7 @@ import { providerSpendCountLine, providerSpendFreeLine, type ProviderSpend } fro
 await import('./main')
 
 const HOUR = 60 * 60 * 1000
-const DAY = 24 * HOUR
+const WINDOW = 4 * HOUR
 
 const OPENROUTER = 'https://openrouter.ai/api/v1'
 const ZEN = 'https://opencode.ai/zen/v1'
@@ -148,8 +148,8 @@ function addModel(baseUrl: string, apiKey: string, name: string): string {
   return models[models.length - 1].id
 }
 
-function bucketOf(baseUrl: string, apiKey: string): string {
-  return providerKey({ base_url: baseUrl, api_key: apiKey } as never)
+function bucketOf(baseUrl: string, apiKey: string, model = 'or:free'): string {
+  return providerKey({ base_url: baseUrl, api_key: apiKey, model } as never)
 }
 
 /**
@@ -191,7 +191,7 @@ describe('the AI provider budget the Settings page reads', () => {
     const rows = readSpend()
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({
-      label: 'openrouter.ai',
+      label: 'openrouter.ai · or:free',
       used: 629,
       automated: 50,
       manual: 579,
@@ -202,7 +202,7 @@ describe('the AI provider budget the Settings page reads', () => {
     // early and would tell the user to come back while the provider is still
     // refusing them. See `windowFreesAt`.
     const stamps = Array.from({ length: 629 }, (_, i) => t0 + i * 1000)
-    expect(rows[0].freeAt).toBe(stamps[629 - 50] + DAY)
+    expect(rows[0].freeAt).toBe(stamps[629 - 50] + WINDOW)
   })
 
   it('gives each configured key its own row and its own count', () => {
@@ -212,31 +212,32 @@ describe('the AI provider budget the Settings page reads', () => {
     const t0 = new Date(2026, 9, 5, 12, 0, 0).getTime()
     vi.setSystemTime(t0)
     ledgerOf629(t0, OPENROUTER, KEY_A)
-    for (let i = 0; i < 7; i++) recordProviderCall(bucketOf(ZEN, KEY_B), true, t0 + i * 1000)
+    for (let i = 0; i < 7; i++) recordProviderCall(bucketOf(ZEN, KEY_B, 'zen:free'), true, t0 + i * 1000)
     addModel(OPENROUTER, KEY_A, 'or')
     addModel(ZEN, KEY_B, 'zen')
 
     const rows = readSpend()
     expect(rows.map((r) => [r.label, r.used])).toEqual([
-      ['openrouter.ai', 629],
-      ['opencode.ai', 7]
+      ['openrouter.ai · or:free', 629],
+      ['opencode.ai · zen:free', 7]
     ])
     // ...and both are measured against the one cap the user set, because the
-    // cap is a single setting applied per provider.
+    // cap is a single setting applied per model allowance.
     expect(rows.map((r) => r.cap)).toEqual([50, 50])
   })
 
-  it('one row per provider, not one per model on it', () => {
-    // Twenty free models on one key are twenty models and ONE budget, which
-    // is why a pool of free models runs out sooner than the model count
-    // suggests. A row per model would show the user twenty numbers and hide
-    // the one that matters.
+  it('one row per model, even when twenty models share one key', () => {
+    // The cap is an allowance per model (`providerKey`), so a pool of free
+    // models on one credential is twenty independent budgets. Each gets its
+    // own row; spending on one must not move the others.
     const t0 = new Date(2026, 9, 5, 12, 0, 0).getTime()
     vi.setSystemTime(t0)
-    ledgerOf629(t0)
     for (let i = 0; i < 20; i++) addModel(OPENROUTER, KEY_A, `or${i}`)
+    for (let i = 0; i < 3; i++) recordProviderCall(bucketOf(OPENROUTER, KEY_A, 'or0:free'), true, t0 + i * 1000)
 
-    expect(readSpend()).toHaveLength(1)
+    const rows = readSpend()
+    expect(rows).toHaveLength(20)
+    expect(rows.filter((r) => r.used > 0).map((r) => [r.label, r.used])).toEqual([['openrouter.ai · or0:free', 3]])
   })
 
   it('counts a provider configured without an API key against the same cap', () => {
@@ -255,7 +256,7 @@ describe('the AI provider budget the Settings page reads', () => {
 
     const rows = readSpend()
     expect(rows).toHaveLength(2)
-    const local = rows.find((r) => r.label === 'localhost:11434')
+    const local = rows.find((r) => r.label === 'localhost:11434 · ollama:free')
     expect(local).toMatchObject({ used: 0, cap: 50, freeAt: null })
     // The port is part of the host and is what tells two local services on one
     // machine apart, so it survives the trim the path gets.
@@ -290,7 +291,7 @@ describe('the AI provider budget the Settings page reads', () => {
     deleteApiModel(id)
     const rows = readSpend()
     expect(rows).toHaveLength(1)
-    expect(rows[0]).toMatchObject({ label: 'openrouter.ai', used: 629, cap: 50 })
+    expect(rows[0]).toMatchObject({ label: 'openrouter.ai · or:free', used: 629, cap: 50 })
   })
 
   it('reports the cap the app is enforcing, not the one still in the input', () => {
@@ -340,7 +341,7 @@ describe('the payload carries nothing the user should not read', () => {
     expect(serialised).not.toContain(bucketOf(OPENROUTER, KEY_A))
     expect(serialised).not.toContain(KEY_A)
     // A base URL path is not a label either: the row says the host.
-    expect(rows[0].label).toBe('openrouter.ai')
+    expect(rows[0].label).toBe('openrouter.ai · or:free')
     expect(rows[0].label).not.toContain('/')
   })
 
@@ -367,7 +368,7 @@ describe('the payload carries nothing the user should not read', () => {
     addModel(ZEN, KEY_B, 'zen')
     expect(readSpend()[0].clockSkewed).toBe(false)
 
-    recordProviderCall(bucketOf(ZEN, KEY_B), true, t0 + 2 * DAY)
+    recordProviderCall(bucketOf(ZEN, KEY_B, 'zen:free'), true, t0 + 2 * WINDOW)
     expect(readSpend()[0]).toMatchObject({ clockSkewed: true, used: 1 })
   })
 
@@ -379,12 +380,12 @@ describe('the payload carries nothing the user should not read', () => {
     // an exception the reader has to be told about.
     const t0 = new Date(2026, 9, 5, 12, 0, 0).getTime()
     vi.setSystemTime(t0)
-    const key = bucketOf(ZEN, KEY_B)
+    const key = bucketOf(ZEN, KEY_B, 'off:free')
     for (let i = 0; i < 3; i++) recordProviderCall(key, true, t0 + i * 1000)
     addApiModel({ name: 'off', base_url: ZEN, api_key: KEY_B, model: 'off:free', enabled: false } as never)
 
     expect(readSpend()).toHaveLength(1)
-    expect(readSpend()[0]).toMatchObject({ label: 'opencode.ai', used: 3 })
+    expect(readSpend()[0]).toMatchObject({ label: 'opencode.ai · off:free', used: 3 })
   })
 
   it('keeps the model list it reads and the ledger it counts in step', () => {
@@ -412,16 +413,16 @@ describe('the row list is the union of what is configured and what has been spen
     // second; a list built from the ledger alone would lose the first.
     const t0 = new Date(2026, 9, 5, 12, 0, 0).getTime()
     vi.setSystemTime(t0)
-    const gone = bucketOf(ZEN, KEY_B)
+    const gone = bucketOf(ZEN, KEY_B, 'gone:free')
     for (let i = 0; i < 629; i++) recordProviderCall(gone, i >= 50, t0 + i * 1000)
     addModel(OPENROUTER, KEY_A, 'or')
 
     const rows = readSpend()
     expect(rows.map((r) => [r.label, r.used])).toEqual([
-      // Configured providers come first, in the user's own order.
-      ['openrouter.ai', 0],
+      // Configured models come first, in the user's own order.
+      ['openrouter.ai · or:free', 0],
       // Then the ledger-only ones, and their money is still reported.
-      ['opencode.ai', 629]
+      ['opencode.ai · gone:free', 629]
     ])
   })
 
@@ -432,7 +433,7 @@ describe('the row list is the union of what is configured and what has been spen
     const t0 = new Date(2026, 9, 5, 12, 0, 0).getTime()
     vi.setSystemTime(t0)
     const id = addModel(ZEN, KEY_B, 'zen')
-    for (let i = 0; i < 5; i++) recordProviderCall(bucketOf(ZEN, KEY_B), true, t0 + i * 1000)
+    for (let i = 0; i < 5; i++) recordProviderCall(bucketOf(ZEN, KEY_B, 'zen:free'), true, t0 + i * 1000)
 
     expect(readSpend()).toHaveLength(1)
 
@@ -440,7 +441,7 @@ describe('the row list is the union of what is configured and what has been spen
     // Still in the window, so still a real provider with real spend...
     expect(readSpend()).toHaveLength(1)
     // ...and gone from the window a day later, so gone.
-    vi.setSystemTime(t0 + 25 * HOUR)
+    vi.setSystemTime(t0 + 5 * HOUR)
     expect(readSpend()).toEqual([])
   })
 
@@ -453,14 +454,14 @@ describe('the row list is the union of what is configured and what has been spen
     const t0 = new Date(2026, 9, 5, 12, 0, 0).getTime()
     vi.setSystemTime(t0)
     const keyC = 'sk-or-key-cccccccccccccccc'
-    for (let i = 0; i < 4; i++) recordProviderCall(bucketOf(OPENROUTER, KEY_A), true, t0 + i * 1000)
-    for (let i = 0; i < 2; i++) recordProviderCall(bucketOf(OPENROUTER, keyC), true, t0 + i * 1000)
+    for (let i = 0; i < 4; i++) recordProviderCall(bucketOf(OPENROUTER, KEY_A, 'or:free'), true, t0 + i * 1000)
+    for (let i = 0; i < 2; i++) recordProviderCall(bucketOf(OPENROUTER, keyC, 'or2:free'), true, t0 + i * 1000)
     addModel(OPENROUTER, KEY_A, 'or')
     addModel(OPENROUTER, keyC, 'or2')
 
     const rows = readSpend()
     expect(rows.map((r) => r.used)).toEqual([4, 2])
-    expect(new Set(rows.map((r) => r.label))).toEqual(new Set(['openrouter.ai']))
+    expect(new Set(rows.map((r) => r.label))).toEqual(new Set(['openrouter.ai · or:free', 'openrouter.ai · or2:free']))
   })
 })
 
@@ -483,7 +484,7 @@ describe('the payload is the budget the cap reads, field for field', () => {
     const budget = readBudget(OPENROUTER, KEY_A, t0)
     expect(budget.used).toBeGreaterThanOrEqual(budget.cap)
     expect(readSpend()[0]).toEqual({
-      label: 'openrouter.ai',
+      label: 'openrouter.ai · or:free',
       used: budget.used,
       automated: budget.automated,
       manual: budget.manual,
@@ -505,8 +506,8 @@ describe('the payload is the budget the cap reads, field for field', () => {
     addModel(OPENROUTER, KEY_A, 'or')
 
     const stamps = Array.from({ length: 629 }, (_, i) => t0 + i * 1000)
-    const oldestCallPlusAWindow = stamps[0] + DAY
-    expect(readSpend()[0].freeAt).toBe(stamps[629 - 50] + DAY)
+    const oldestCallPlusAWindow = stamps[0] + WINDOW
+    expect(readSpend()[0].freeAt).toBe(stamps[629 - 50] + WINDOW)
     expect(readSpend()[0].freeAt).not.toBe(oldestCallPlusAWindow)
     // And at that instant the provider really does have room, which is the
     // property the old formula broke.
@@ -547,8 +548,10 @@ describe('the settings copy is the cap message, not a second way of saying it', 
     // past. Three shapes: another day, another YEAR, and minutes away — the
     // one case that deliberately carries no date.
     const cases = [
-      { now: new Date(2026, 9, 5, 12, 0, 0).getTime(), offset: 8 * HOUR },
-      { now: new Date(2026, 11, 31, 22, 0, 0).getTime(), offset: 5 * HOUR },
+      // another day: 2h from 23:00 crosses midnight
+      { now: new Date(2026, 9, 5, 23, 0, 0).getTime(), offset: 2 * HOUR },
+      // another YEAR: 2h from 23:00 on Dec 31
+      { now: new Date(2026, 11, 31, 23, 0, 0).getTime(), offset: 2 * HOUR },
       { now: new Date(2026, 9, 5, 12, 0, 0).getTime(), offset: 20 * 60_000 }
     ]
 
@@ -559,7 +562,7 @@ describe('the settings copy is the cap message, not a second way of saying it', 
       // Exactly at the cap, so the moment the budget frees is a window after
       // the FIRST call — placed so that it lands `offset` from `now`, which is
       // what makes each case the shape it claims to be.
-      const firstCall = now + offset - DAY
+      const firstCall = now + offset - WINDOW
       for (let i = 0; i < 50; i++) recordProviderCall(bucketOf(OPENROUTER, KEY_A), false, firstCall + i * 1000)
       addModel(OPENROUTER, KEY_A, 'or')
 
@@ -608,12 +611,12 @@ describe('the settings copy is the cap message, not a second way of saying it', 
     expect(theirs).toContain(shared)
     expect(theirs).not.toMatch(/Budget frees at/)
     // The count is still in both: dropping the time is not dropping the fact.
-    expect(providerSpendCountLine(stale)).toContain(`${budget.used} calls in the last 24h`)
+    expect(providerSpendCountLine(stale)).toContain(`${budget.used} calls in the last 4h`)
     expect(theirs).toContain(providerSpendCountLine(stale))
   })
 })
 
-describe('the window is 24 hours', () => {
+describe('the window is 4 hours', () => {
   it('reports a real zero once the calls age out, and drops the row entirely once nothing is configured', () => {
     const t0 = new Date(2026, 9, 5, 12, 0, 0).getTime()
     vi.setSystemTime(t0)
@@ -621,7 +624,7 @@ describe('the window is 24 hours', () => {
     const id = addModel(OPENROUTER, KEY_A, 'or')
     expect(readSpend()[0]).toMatchObject({ used: 629 })
 
-    // A day and an hour on, every stamp has left the window, so the provider
+    // Five hours on, every stamp has left the 4h window, so the provider
     // is a real provider with a real count of ZERO — which is a different
     // claim from the one the ledger made yesterday, and the page must be able
     // to make it.

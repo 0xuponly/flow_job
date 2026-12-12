@@ -177,7 +177,7 @@ export default function SettingsPage() {
   // Falls back to the documented default when a store predates the key, which
   // is the same value the main process normalises it to.
   const [providerCallCap, setProviderCallCap] = useState(50)
-  // What the AI providers have ACTUALLY spent in the rolling 24h window, one
+  // What the AI providers have ACTUALLY spent in the rolling 4h window, one
   // row per provider, read from the same ledger the cap is measured against.
   //
   // This tab's cap input is the number the user SET, and for six hours and
@@ -188,7 +188,7 @@ export default function SettingsPage() {
   //
   // The rows and the moment they were read are ONE value, not two. That is
   // the whole freshness contract: a snapshot with nothing on it saying when it
-  // was taken is how "4 calls in the last 24h against a cap of 50" sat on
+  // was taken is how "4 calls in the last 4h against a cap of 50" sat on
   // screen for hours while the ledger was at 200, and how a row naming a
   // budget that "frees at 01:20" survived past 01:20 into a sentence the app
   // would no longer agree with. Held separately they could not drift — one
@@ -1092,7 +1092,7 @@ export default function SettingsPage() {
                     }
                   }}
                 />
-                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>requests per 24 hours</span>
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>requests per 4 hours</span>
               </div>
 
               {/* THE SPEND, NEXT TO THE CAP. Three states on purpose: a read
@@ -1102,12 +1102,12 @@ export default function SettingsPage() {
               <div style={{ marginTop: 8 }}>
                 {providerSpendState === 'loading' && (
                   <p data-testid="provider-spend-loading" style={{ fontSize: 11, color: 'var(--text-muted)', margin: 0 }}>
-                    Reading what the AI providers have spent in the last 24 hours…
+                    Reading what the AI providers have spent in the last 4 hours…
                   </p>
                 )}
                 {providerSpendState === 'failed' && (
                   <p data-testid="provider-spend-failed" style={{ fontSize: 11, color: 'var(--text-muted)', margin: 0 }}>
-                    Could not read what the AI providers have spent in the last 24 hours, so no
+                    Could not read what the AI providers have spent in the last 4 hours, so no
                     usage is shown here.
                   </p>
                 )}
@@ -1172,7 +1172,7 @@ export default function SettingsPage() {
                 separately — which is why a pool of free models on one key runs out sooner than the
                 model count suggests. Once a provider reaches its budget the app stops calling it on
                 its own, keeps the work queued, and picks it up when the budget frees on a rolling
-                24-hour count. Anything you ask for directly — Generate, Regenerate, Verify, Tailor,
+                4-hour count. Anything you ask for directly — Generate, Regenerate, Verify, Tailor,
                 Quick Apply — always runs; it just counts against the same budget.
               </p>
             </div>

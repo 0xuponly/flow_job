@@ -92,7 +92,7 @@ const BLOCKED_HEADLINE = 'No AI provider is available right now.'
 /** What a row held by an unavailable pool is waiting for. */
 const WAITING_FOR_PROVIDER = 'waiting for an available AI provider'
 /** What a row held by its own provider's spent budget is waiting for. */
-const PAUSED_ON_CALL_CAP = "paused on a provider's daily call cap"
+const PAUSED_ON_CALL_CAP = "paused on a provider's call cap"
 
 /** "1 queued task is" / "3 queued tasks are" — one form for both counts. */
 function queuedTasks(count: number): string {
@@ -145,8 +145,8 @@ function queuedTasks(count: number): string {
  * they are two label sets rather than a partition: each number answers
  * "how many rows say this", never "how many rows are there".
  *
- * The cap clause names NO MOMENT. A spent daily budget frees on a rolling
- * 24h window, and the row's own provider message already carries the reset
+ * The cap clause names NO MOMENT. A spent call budget frees on a rolling
+ * 4h window, and the row's own provider message already carries the reset
  * time — so the banner cannot restate it without a second clock to go
  * stale. That matters most in the one case where a restated moment would
  * be actively false: a cap row that comes due while the pool is cooling
@@ -311,7 +311,7 @@ export function queueRowStatusText(
   // tell:
   //
   // - it is the condition that outlasts a re-probe tick. The cooldown clears
-  //   in minutes; a spent daily budget clears when the window slides, hours
+  //   in minutes; a spent call budget clears when the window slides, hours
   //   from now. Ten minutes after a cap row is re-probed it is still on the
   //   cap, so that is the label that will still be true.
   // - the panel already prints the provider's own message about the cap on

@@ -31,7 +31,7 @@ import { api } from '../api'
 import { PROVIDER_SPEND_POLL_MS, type ProviderSpend } from '../providerSpend'
 
 const HOUR = 60 * 60 * 1000
-const DAY = 24 * HOUR
+const WINDOW = 4 * HOUR
 
 const baseSettings = {
   openai_api_key: '',
@@ -129,7 +129,7 @@ describe('the cap input shows the spend it is being compared against', () => {
     const capInput = await openAutoQueueTab()
 
     // The number the defect was about: 629 against a cap of 50, in the UI.
-    expect(await screen.findByText(/629 calls in the last 24h against a cap of 50/)).toBeInTheDocument()
+    expect(await screen.findByText(/629 calls in the last 4h against a cap of 50/)).toBeInTheDocument()
     // ...in the same section as the input it is compared against, which is the
     // whole placement claim: not on another tab, not in a corner of Settings.
     const section = (await screen.findByText('AI provider budget', { selector: '.section-title' }))
@@ -150,9 +150,9 @@ describe('the cap input shows the spend it is being compared against', () => {
     const rows = await screen.findAllByTestId('provider-spend-row')
     expect(rows).toHaveLength(2)
     expect(rows[0]).toHaveTextContent('openrouter.ai')
-    expect(rows[0]).toHaveTextContent('629 calls in the last 24h against a cap of 50')
+    expect(rows[0]).toHaveTextContent('629 calls in the last 4h against a cap of 50')
     expect(rows[1]).toHaveTextContent('opencode.ai')
-    expect(rows[1]).toHaveTextContent('3 calls in the last 24h against a cap of 50')
+    expect(rows[1]).toHaveTextContent('3 calls in the last 4h against a cap of 50')
   })
 
   it('names the day the budget frees on, so the moment cannot be read as one already past', async () => {
@@ -184,7 +184,7 @@ describe('the cap input shows the spend it is being compared against', () => {
 
     // The count is still there — hiding it would hide the anomaly rather than
     // fix it — but it is not presented as a number to act on.
-    expect(await screen.findByTestId('provider-spend-count')).toHaveTextContent('4 calls in the last 24h')
+    expect(await screen.findByTestId('provider-spend-count')).toHaveTextContent('4 calls in the last 4h')
     expect(screen.getByTestId('provider-spend-skew')).toHaveTextContent(/clock was wrong/i)
   })
 })
@@ -200,7 +200,7 @@ describe('a read that did not happen is not a provider that spent nothing', () =
     // an unknown. A zero here would read as a measurement.
     expect(screen.queryByTestId('provider-spend-row')).toBeNull()
     expect(screen.queryByTestId('provider-spend-count')).toBeNull()
-    expect(screen.queryByText(/0 calls in the last 24h/)).toBeNull()
+    expect(screen.queryByText(/0 calls in the last 4h/)).toBeNull()
   })
 
   it('shows nothing at all while the read is still in flight', async () => {
@@ -218,7 +218,7 @@ describe('a read that did not happen is not a provider that spent nothing', () =
     expect(screen.queryByTestId('provider-spend-count')).toBeNull()
 
     release([row({ used: 9 })])
-    expect(await screen.findByText(/9 calls in the last 24h/)).toBeInTheDocument()
+    expect(await screen.findByText(/9 calls in the last 4h/)).toBeInTheDocument()
     expect(screen.queryByTestId('provider-spend-loading')).toBeNull()
   })
 
@@ -247,7 +247,7 @@ describe('a read that did not happen is not a provider that spent nothing', () =
     await openAutoQueueTab()
 
     expect(await screen.findByTestId('provider-spend-failed')).toBeInTheDocument()
-    expect(screen.queryByText(/calls in the last 24h/)).toBeNull()
+    expect(screen.queryByText(/calls in the last 4h/)).toBeNull()
   })
 })
 
@@ -269,7 +269,7 @@ describe('a free time that has already gone by is not named', () => {
     expect(free.textContent).not.toMatch(/Budget frees at/)
     expect(free.textContent).not.toMatch(/\d{1,2}[:.]\d{2}/)
     // The spend itself is still reported.
-    expect(screen.getByTestId('provider-spend-count')).toHaveTextContent('629 calls in the last 24h')
+    expect(screen.getByTestId('provider-spend-count')).toHaveTextContent('629 calls in the last 4h')
   })
 })
 
@@ -277,7 +277,7 @@ describe('the input and the numbers beside it cannot disagree', () => {
   it('re-reads the ledger after the cap is written, so the row shows the cap being enforced', async () => {
     vi.mocked(api.providerSpend).mockResolvedValue([row({ used: 629, cap: 50, freeAt: null })])
     const capInput = await openAutoQueueTab()
-    await screen.findByText(/629 calls in the last 24h against a cap of 50/)
+    await screen.findByText(/629 calls in the last 4h against a cap of 50/)
     expect(api.providerSpend).toHaveBeenCalledTimes(1)
 
     // The ledger now reports the raised cap — which is what `resolveProviderCap`
@@ -288,7 +288,7 @@ describe('the input and the numbers beside it cannot disagree', () => {
     fireEvent.change(capInput, { target: { value: '200' } })
 
     await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({ provider_call_cap: 200 }))
-    expect(await screen.findByText(/629 calls in the last 24h against a cap of 200/)).toBeInTheDocument()
+    expect(await screen.findByText(/629 calls in the last 4h against a cap of 200/)).toBeInTheDocument()
     // The old cap's sentence is gone, not merely covered by a newer one.
     expect(screen.queryByText(/against a cap of 50/)).toBeNull()
     expect(capInput).toHaveValue(200)
@@ -318,14 +318,14 @@ describe('the input and the numbers beside it cannot disagree', () => {
     // missing provider.
     vi.mocked(api.providerSpend).mockResolvedValue([row({ used: 629, cap: 50, freeAt: null })])
     const capInput = await openAutoQueueTab()
-    await screen.findByText(/629 calls in the last 24h against a cap of 50/)
+    await screen.findByText(/629 calls in the last 4h against a cap of 50/)
 
     vi.mocked(api.updateSettings).mockRejectedValue(new Error('disk full'))
     fireEvent.change(capInput, { target: { value: '200' } })
 
     await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({ provider_call_cap: 200 }))
     await waitFor(() => expect(capInput).toHaveValue(50))
-    expect(screen.getByTestId('provider-spend-count')).toHaveTextContent('629 calls in the last 24h against a cap of 50')
+    expect(screen.getByTestId('provider-spend-count')).toHaveTextContent('629 calls in the last 4h against a cap of 50')
   })
 
   it('re-reads the ledger on a refresh instead of keeping a copy that has gone stale', async () => {
@@ -336,13 +336,13 @@ describe('the input and the numbers beside it cannot disagree', () => {
     // against a clock rather than carried across a render.
     vi.mocked(api.providerSpend).mockResolvedValue([row({ used: 629, freeAt: null })])
     await openAutoQueueTab()
-    expect(await screen.findByText(/629 calls in the last 24h/)).toBeInTheDocument()
+    expect(await screen.findByText(/629 calls in the last 4h/)).toBeInTheDocument()
 
     vi.mocked(api.providerSpend).mockResolvedValue([row({ used: 631, freeAt: null })])
     window.dispatchEvent(new Event('app:refresh'))
 
-    expect(await screen.findByText(/631 calls in the last 24h/)).toBeInTheDocument()
-    expect(screen.queryByText(/629 calls in the last 24h/)).toBeNull()
+    expect(await screen.findByText(/631 calls in the last 4h/)).toBeInTheDocument()
+    expect(screen.queryByText(/629 calls in the last 4h/)).toBeNull()
   })
 })
 
@@ -353,13 +353,13 @@ describe('the section keeps diagnostics out of the UI', () => {
     // this is the same rule applied to the new numbers — and a provider label
     // is a HOST, which is why `ai:providerSpend` trims the path off it.
     vi.mocked(api.providerSpend).mockResolvedValue([
-      row({ label: 'openrouter.ai', used: 629, automated: 50, manual: 579, cap: 50, freeAt: Date.now() + DAY })
+      row({ label: 'openrouter.ai', used: 629, automated: 50, manual: 579, cap: 50, freeAt: Date.now() + WINDOW })
     ])
     await openAutoQueueTab()
 
     const section = await screen.findByText('AI provider budget', { selector: '.section-title' })
     const panel = (section.parentElement as HTMLElement).textContent ?? ''
-    expect(panel).toMatch(/629 calls in the last 24h against a cap of 50/)
+    expect(panel).toMatch(/629 calls in the last 4h against a cap of 50/)
     expect(panel).not.toMatch(/api_key|provider_call_cap|provider_spend|#|deepseek|sk-/i)
   })
 
@@ -392,7 +392,7 @@ describe('the section keeps diagnostics out of the UI', () => {
 // These are the tests that hold the panel to the ledger it is watching. The
 // background queue spends continuously and this panel is open precisely
 // because someone wants to watch that happen, so a snapshot is not a slow
-// version of the answer — it is a different one, and across the 24h boundary
+// version of the answer — it is a different one, and across the 4h boundary
 // the same sentence turns from out of date into false.
 //
 // The clock is moved with `vi.setSystemTime` and `advanceTimersByTimeAsync`
@@ -422,13 +422,13 @@ describe('an open panel keeps up with the ledger it is watching', () => {
     // and the queue then spends the rest of the window. Nothing tells this
     // page that happened — no event, no store change, no user action — so a
     // page that only reads on open, on a cap write and on the refresh button
-    // renders "4 calls in the last 24h against a cap of 50" for the rest of
+    // renders "4 calls in the last 4h against a cap of 50" for the rest of
     // the day while the ledger is at 200.
     const openedAt = new Date(2026, 9, 6, 9, 0, 0).getTime()
     vi.setSystemTime(openedAt)
     vi.mocked(api.providerSpend).mockResolvedValue([row({ used: 4, automated: 4, freeAt: null })])
     await openAutoQueueTab()
-    expect(await screen.findByText(/4 calls in the last 24h/)).toBeInTheDocument()
+    expect(await screen.findByText(/4 calls in the last 4h/)).toBeInTheDocument()
     const readsOnOpen = vi.mocked(api.providerSpend).mock.calls.length
 
     // The queue spends. Nothing else in the app says so.
@@ -436,10 +436,10 @@ describe('an open panel keeps up with the ledger it is watching', () => {
 
     await act(async () => { await vi.advanceTimersByTimeAsync(PROVIDER_SPEND_POLL_MS) })
 
-    expect(await screen.findByText(/200 calls in the last 24h/)).toBeInTheDocument()
+    expect(await screen.findByText(/200 calls in the last 4h/)).toBeInTheDocument()
     // The old number is gone, not merely covered: a page that kept the first
     // read and added the second would be showing two contradictory ledgers.
-    expect(screen.queryByText(/4 calls in the last 24h/)).toBeNull()
+    expect(screen.queryByText(/4 calls in the last 4h/)).toBeNull()
     // One read per tick, at the cadence the Queue panel uses — so this costs
     // the ledger one round-trip every ten seconds and not one per render.
     expect(vi.mocked(api.providerSpend).mock.calls.length).toBe(readsOnOpen + 1)
@@ -453,7 +453,7 @@ describe('an open panel keeps up with the ledger it is watching', () => {
     vi.setSystemTime(openedAt)
     vi.mocked(api.providerSpend).mockResolvedValue([row({ used: 4, freeAt: null })])
     await openAutoQueueTab()
-    await screen.findByText(/4 calls in the last 24h/)
+    await screen.findByText(/4 calls in the last 4h/)
     const readsOnOpen = vi.mocked(api.providerSpend).mock.calls.length
 
     fireEvent.click(screen.getByRole('button', { name: /^Scan$/i }))
@@ -465,7 +465,7 @@ describe('an open panel keeps up with the ledger it is watching', () => {
     // that survives the tab, and the as-of marker starts again at this read.
     vi.mocked(api.providerSpend).mockResolvedValue([row({ used: 9, freeAt: null })])
     fireEvent.click(screen.getByRole('button', { name: /^Auto-queue$/i }))
-    expect(await screen.findByText(/9 calls in the last 24h/)).toBeInTheDocument()
+    expect(await screen.findByText(/9 calls in the last 4h/)).toBeInTheDocument()
     expect(vi.mocked(api.providerSpend).mock.calls.length).toBe(readsOnOpen + 1)
   })
 
@@ -484,7 +484,7 @@ describe('an open panel keeps up with the ledger it is watching', () => {
     )
     const capInput = await openAutoQueueTab()
     await act(async () => { releases.shift()?.([row({ used: 4, freeAt: null })]) })
-    expect(await screen.findByText(/4 calls in the last 24h/)).toBeInTheDocument()
+    expect(await screen.findByText(/4 calls in the last 4h/)).toBeInTheDocument()
 
     // A cap write starts a second read, which is issued five minutes later and
     // resolves first; the original read is still outstanding and resolves last.
@@ -492,14 +492,14 @@ describe('an open panel keeps up with the ledger it is watching', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(PROVIDER_SPEND_POLL_MS) })
     fireEvent.change(capInput, { target: { value: '200' } })
     await act(async () => { releases[releases.length - 1]?.([row({ used: 120, cap: 200, freeAt: null })]) })
-    expect(await screen.findByText(/120 calls in the last 24h against a cap of 200/)).toBeInTheDocument()
+    expect(await screen.findByText(/120 calls in the last 4h against a cap of 200/)).toBeInTheDocument()
 
     // The overtaken read resolves now, with the ledger as it was five minutes
     // ago. It must not reach the screen, and it must not drag the marker back
     // with it.
     await act(async () => { releases.shift()?.([row({ used: 4, cap: 200, freeAt: null })]) })
-    expect(screen.queryByText(/4 calls in the last 24h/)).toBeNull()
-    expect(screen.getByTestId('provider-spend-count')).toHaveTextContent('120 calls in the last 24h')
+    expect(screen.queryByText(/4 calls in the last 4h/)).toBeNull()
+    expect(screen.getByTestId('provider-spend-count')).toHaveTextContent('120 calls in the last 4h')
     expect(screen.getByTestId('provider-spend-asof')).toHaveTextContent(namedMoment(openedAt + 5 * 60_000))
   })
 
@@ -523,7 +523,7 @@ describe('an open panel keeps up with the ledger it is watching', () => {
     vi.setSystemTime(readAt + 5 * 60_000)
     await act(async () => { (release as (rows: ProviderSpend[]) => void)([]) })
 
-    expect(await screen.findByText(/7 calls in the last 24h/)).toBeInTheDocument()
+    expect(await screen.findByText(/7 calls in the last 4h/)).toBeInTheDocument()
     expect(screen.getByTestId('provider-spend-asof')).toHaveTextContent(`As of ${namedMoment(readAt)}.`)
     expect(screen.getByTestId('provider-spend-asof').textContent).not.toContain(namedMoment(readAt + 5 * 60_000))
   })
@@ -545,7 +545,7 @@ describe('an open panel keeps up with the ledger it is watching', () => {
       window.dispatchEvent(new Event('app:refresh'))
       await vi.advanceTimersByTimeAsync(0)
     })
-    expect(await screen.findByText(/5 calls in the last 24h/)).toBeInTheDocument()
+    expect(await screen.findByText(/5 calls in the last 4h/)).toBeInTheDocument()
     expect(screen.getByTestId('provider-spend-asof')).toHaveTextContent(`As of ${namedMoment(readAt + 5 * 60_000)}.`)
 
     // A read that fails takes its rows AND its marker with it. A timestamp
@@ -566,7 +566,7 @@ describe('an open panel keeps up with the ledger it is watching', () => {
       window.dispatchEvent(new Event('app:refresh'))
       await vi.advanceTimersByTimeAsync(0)
     })
-    expect(await screen.findByText(/6 calls in the last 24h/)).toBeInTheDocument()
+    expect(await screen.findByText(/6 calls in the last 4h/)).toBeInTheDocument()
     expect(screen.getByTestId('provider-spend-asof')).toBeInTheDocument()
   })
 })
@@ -617,7 +617,7 @@ describe('the sentence about the wait is never one the app has already overtaken
     // sentence that says so.
     vi.mocked(api.providerSpend).mockResolvedValue([row({ used: 12, automated: 12, freeAt: null })])
     await act(async () => { await vi.advanceTimersByTimeAsync(PROVIDER_SPEND_POLL_MS) })
-    expect(await screen.findByText(/12 calls in the last 24h/)).toBeInTheDocument()
+    expect(await screen.findByText(/12 calls in the last 4h/)).toBeInTheDocument()
     expect(screen.getByTestId('provider-spend-free')).toHaveTextContent('Budget is available now.')
     expect(screen.queryByTestId('provider-spend-capped')).toBeNull()
     // The marker names the DAY it read on, so a panel left open across
@@ -639,7 +639,7 @@ describe('the sentence about the wait is never one the app has already overtaken
       row({ used: 100, automated: 100, cap: 50, freeAt: openedAt + 6 * HOUR })
     ])
     const capInput = await openAutoQueueTab()
-    await screen.findByText(/100 calls in the last 24h against a cap of 50/)
+    await screen.findByText(/100 calls in the last 4h against a cap of 50/)
     expect(screen.getByTestId('provider-spend-capped')).toBeInTheDocument()
 
     vi.mocked(api.updateSettings).mockResolvedValue({ ...baseSettings, provider_call_cap: 200 } as never)
@@ -648,7 +648,7 @@ describe('the sentence about the wait is never one the app has already overtaken
     ])
     fireEvent.change(capInput, { target: { value: '200' } })
 
-    expect(await screen.findByText(/100 calls in the last 24h against a cap of 200/)).toBeInTheDocument()
+    expect(await screen.findByText(/100 calls in the last 4h against a cap of 200/)).toBeInTheDocument()
     expect(screen.queryByTestId('provider-spend-capped')).toBeNull()
     expect(screen.queryByText(/against a cap of 50/)).toBeNull()
   })

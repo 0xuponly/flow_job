@@ -175,7 +175,7 @@ if (reportedForStall || now - stalledSince <= stallAfterMs) return
     // belong in the expanded record where there is room for them.
     const headline =
       capped.length >= cooling.length
-        ? `Your queued AI work is not running — ${capped.length} task(s) are waiting on an AI provider's daily call cap.`
+        ? `Your queued AI work is not running — ${capped.length} task(s) are waiting on an AI provider's call cap.`
         : `Your queued AI work is not running — ${cooling.length} task(s) are waiting for an AI provider to become available.`
 
     const detail = [
@@ -198,9 +198,9 @@ if (reportedForStall || now - stalledSince <= stallAfterMs) return
       // who believed it would sit in front of an app already able to run
       // their work. The real time is not invented either: it is on every
       // affected row's own `lastError`, quoted in full below.
-      'Waiting on a provider costs a task no attempt and no revival, and none of them has been marked failed — this work is still queued, and it runs when the wait ends: a cooldown ends when the provider says so, and a spent daily budget frees when the window slides. It is not a retry countdown.',
+      'Waiting on a provider costs a task no attempt and no revival, and none of them has been marked failed — this work is still queued, and it runs when the wait ends: a cooldown ends when the provider says so, and a spent call budget frees when the window slides. It is not a retry countdown.',
       '',
-      `Waiting on the daily call cap (${capped.length}):`,
+      `Waiting on the call cap (${capped.length}):`,
       ...distinctErrors(capped, 3).map((t) => `  · ${t}`),
       '',
       `Waiting for a provider to finish cooling down (${cooling.length}):`,

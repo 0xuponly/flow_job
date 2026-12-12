@@ -63,7 +63,7 @@ export interface AiCallOptions {
 }
 
 /**
- * A provider is out of its rolling-24h call budget.
+ * A provider is out of its rolling-4h call budget.
  *
  * A `RateLimitError` subclass because that is exactly what it is, from every
  * caller's point of view: this provider will not answer us for an hour or
@@ -520,7 +520,10 @@ import { hashString, modelKey, providerKey, resetProviderKeyWarnings } from './p
  */
 export interface ProviderBudget {
   key: string
-  /** Host, for logs and the cap message. Never a path, a key or an id. */
+  /**
+   * Host and model slug, for logs and the cap message. Never a path, a key
+   * or a store id.
+   */
   label: string
   /** Total real calls inside the window, automated and manual. */
   used: number
@@ -557,11 +560,16 @@ export interface ProviderBudget {
 
 function providerLabel(key: string): string {
   if (key.startsWith('unclassified:')) return '<unclassifiable base URL>'
-  const hashAt = key.indexOf('#')
-  if (hashAt === -1) return key
-  const endpoint = key.slice(0, hashAt)
+  const firstHash = key.indexOf('#')
+  if (firstHash === -1) return key
+  const endpoint = key.slice(0, firstHash)
+  const secondHash = key.indexOf('#', firstHash + 1)
+  const modelIdentity = secondHash === -1 ? '' : key.slice(secondHash + 1)
   const slash = endpoint.indexOf('//')
-  return slash === -1 ? endpoint : endpoint.slice(slash + 2)
+  const authority = (slash === -1 ? endpoint : endpoint.slice(slash + 2)).split('/')[0]
+  // The model slug rides along: the budget is per model, so a cap message
+  // naming only the host would point at ten identical rows.
+  return modelIdentity ? `${authority} · ${modelIdentity}` : authority
 }
 
 function providerCalls(key: string, now: number): { calls: { at: number; manual: boolean }[]; clockSkewed: boolean } {
@@ -705,11 +713,16 @@ function startOfLocalDay(at: number): number {
   return d.getTime()
 }
 
+// One calendar day. Deliberately separate from PROVIDER_SPEND_WINDOW_MS:
+// the cap window is 4 hours, while "which day is this time on" is still a
+// 24-hour question.
+const DAY_MS = 24 * 60 * 60 * 1000
+
 /**
  * A wall-clock time a reader cannot misplace in time.
  *
  * The bare `HH:MM` this used to render was the defect, not the fix. A cap
- * frees on a rolling 24h window, so the instant it frees is routinely
+ * frees on a rolling 4h window, so the instant it frees is routinely
  * tomorrow's — and a bare time of day cannot say which day it is. Measured
  * on 2026-10-05: a ledger whose budget freed at 02:04 the NEXT morning was
  * rendered as "Budget frees at 02:04 a.m." 713 times over 2h37m, and the
@@ -753,7 +766,7 @@ function clockTime(at: number, now: number): string {
   const when = new Date(at)
   const time = when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
   const days = Math.round(
-    (startOfLocalDay(at) - startOfLocalDay(now)) / PROVIDER_SPEND_WINDOW_MS
+    (startOfLocalDay(at) - startOfLocalDay(now)) / DAY_MS
   )
   if (days <= 0 && at - now < 60 * 60 * 1000) {
     // Only a time minutes away is unambiguous without naming the day.
@@ -823,7 +836,7 @@ export function describeProviderCap(budget: ProviderBudget, now: number = Date.n
     frees = `Budget frees at ${clockTime(budget.freeAt, now)}.`
   }
   return (
-    `${budget.label} is at its call cap — ${budget.used} calls in the last 24h against a cap of ${budget.cap} ` +
+    `${budget.label} is at its call cap — ${budget.used} calls in the last 4h against a cap of ${budget.cap} ` +
     `(${split}). ${frees} Automated work is paused; Generate, Regenerate, Verify and Tailor still run.`
   )
 }

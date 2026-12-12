@@ -1,7 +1,7 @@
 /**
  * WHEN THE CAP MESSAGE SAYS THE BUDGET IS FREE.
  *
- * A cap frees on a rolling 24h window, and the one field a user would act
+ * A cap frees on a rolling 4h window, and the one field a user would act
  * on is the moment that happens. Measured on 2026-10-05, a 6h44m window
  * emitted "Budget frees at 02:04 a.m." 2,315 times against a ledger holding
  * 629 requests against a cap of 50, and between 3.4 and 9.7 hours after the
@@ -15,8 +15,8 @@
  *      it named was 629 -> 628 — still 12.6x the cap of 50. The provider
  *      would still have refused the user. The moment the budget frees is the
  *      one at which `used` drops BELOW the cap, which is the call at index
- *      `used - cap`, and on that ledger it was ~24h later than the old value.
- *   2. THE DAY. The value is in the future by construction — the window
+ *      `used - cap`, and on that ledger it was ~4h later than the old value.
+ *   2. THE WINDOW. The value is in the future by construction — the window
  *      filter keeps only stamps newer than `now - window`, so `freeAt` is
  *      always later than `now` — but it is routinely in the FUTURE
  *      TOMORROW, and it was rendered as a bare time of day. A bare "02:04
@@ -73,7 +73,7 @@ import {
 } from './ai'
 
 const HOUR = 60 * 60 * 1000
-const DAY = 24 * HOUR
+const WINDOW = 4 * HOUR
 
 const OPENROUTER = 'https://openrouter.ai/api/v1'
 const ZEN = 'https://opencode.ai/zen/v1'
@@ -120,8 +120,8 @@ function addModels(baseUrl: string, apiKey: string, n: number, prefix = 'm'): vo
   }
 }
 
-function bucketOf(baseUrl: string, apiKey: string): string {
-  return providerKey({ base_url: baseUrl, api_key: apiKey } as never)
+function bucketOf(baseUrl: string, apiKey: string, model = 'm0:free'): string {
+  return providerKey({ base_url: baseUrl, api_key: apiKey, model } as never)
 }
 
 /**
@@ -141,7 +141,7 @@ function ledgerOf629(t0: number): string {
 /** The instant this ledger stops being capped, computed by walking the window. */
 function freesAt(t0: number, cap: number): number {
   const ats = Array.from({ length: 629 }, (_, i) => t0 + i * 1000)
-  return ats[629 - cap] + DAY
+  return ats[629 - cap] + WINDOW
 }
 
 beforeEach(() => {
@@ -176,9 +176,9 @@ describe('the cap message names the moment the budget frees, not the moment it c
 
     // The old formula: the oldest in-window call plus one window. At that
     // instant the ledger holds 628 requests against a cap of 50 — so the
-    // instant the message used to name was ~24h early, and the provider was
+    // instant the message used to name was ~4h early, and the provider was
     // still refusing the user right through it.
-    const oldFreeAt = t0 + DAY
+    const oldFreeAt = t0 + WINDOW
     expect(providerBudget(key, oldFreeAt).used).toBe(628)
     expect(providerBudget(key, oldFreeAt).used).toBeGreaterThanOrEqual(50)
 
@@ -204,7 +204,7 @@ describe('the cap message names the moment the budget frees, not the moment it c
     for (let i = 0; i < 50; i++) recordProviderCall(key, false, t0 + i * 60 * 1000)
 
     expect(providerBudget(key).used).toBe(50)
-    expect(providerBudget(key).freeAt).toBe(t0 + DAY)
+    expect(providerBudget(key).freeAt).toBe(t0 + WINDOW)
   })
 
   it('one request over the cap moves the free time by one call, not by a window', () => {
@@ -224,7 +224,7 @@ describe('the cap message names the moment the budget frees, not the moment it c
     // t0 + 1min. So the budget frees a window after the SECOND call — a
     // window after the first is too early, and a window after the last is a
     // day too late.
-    expect(providerBudget(key).freeAt).toBe(t0 + 60 * 1000 + DAY)
+    expect(providerBudget(key).freeAt).toBe(t0 + 60 * 1000 + WINDOW)
     expect(providerBudget(key, providerBudget(key).freeAt!).used).toBe(49)
   })
 
@@ -252,7 +252,7 @@ describe('the cap message names the moment the budget frees, not the moment it c
 
 describe('the sentence about a capped provider never tells the user to come back too late', () => {
   it('a free time on another day says which day', async () => {
-    const t0 = new Date(2026, 2, 10, 12, 0, 0).getTime()
+    const t0 = new Date(2026, 2, 10, 23, 0, 0).getTime()
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(t0)
 
@@ -260,8 +260,8 @@ describe('the sentence about a capped provider never tells the user to come back
     addModels(OPENROUTER, KEY_A, 1)
     stubTransport()
 
-    // 629 calls, cap 50, oldest at 12:00 on the 10th. The budget frees ~9
-    // minutes past noon on the 11th — which the old formatter rendered as a
+    // 629 calls, cap 50, oldest at 23:00 on the 10th. The budget frees ~9
+    // minutes past 3 a.m. on the 11th — which the old formatter rendered as a
     // bare "12:09 PM", and the only 12:09 PM on the 10th is one that has
     // already gone by.
     const err = await callAI('sys', 'go').then(
@@ -290,12 +290,12 @@ describe('the sentence about a capped provider never tells the user to come back
     // tomorrow" read back the day after that is 24 hours in the past, with
     // nothing in it to say so. A date that has gone by is plainly a date that
     // has gone by; a relative word is not.
-    const t0 = new Date(2026, 2, 10, 0, 30, 0).getTime()
+    const t0 = new Date(2026, 2, 10, 22, 30, 0).getTime()
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(t0)
 
     const key = bucketOf(OPENROUTER, KEY_A)
-    // Exactly at the cap, first call at 00:30, so it frees 00:30 the NEXT day.
+    // Exactly at the cap, first call at 22:30, so it frees 02:30 the NEXT day.
     for (let i = 0; i < 50; i++) recordProviderCall(key, false, t0 + i * 1000)
     addModels(OPENROUTER, KEY_A, 1)
     stubTransport()
@@ -418,7 +418,7 @@ describe('the sentence about a capped provider never tells the user to come back
     expect(tooLate).toMatch(/re-checked every pass/)
     // The spend is still reported: dropping the time is not the same as
     // dropping the fact.
-    expect(tooLate).toMatch(/in the last 24h/)
+    expect(tooLate).toMatch(/in the last 4h/)
   })
 
   it('a stamp dated in the future does not produce a free time in the past', async () => {
@@ -479,11 +479,11 @@ describe('with several capped providers the row waits for the earliest real one'
     // provider that could actually answer — even though the old formula,
     // which read only the oldest call, ranked OpenRouter ahead of it on
     // every provider in the pool.
-    const zen = bucketOf(ZEN, KEY_B)
+    const zen = bucketOf(ZEN, KEY_B, 'zen0:free')
     for (let i = 0; i < 51; i++) recordProviderCall(zen, false, t0 + 100_000 + i * 60_000)
-    expect(providerBudget(zen).freeAt).toBe(t0 + 160_000 + DAY)
+    expect(providerBudget(zen).freeAt).toBe(t0 + 160_000 + WINDOW)
 
-    addModels(OPENROUTER, KEY_A, 1, 'or')
+    addModels(OPENROUTER, KEY_A, 1)
     addModels(ZEN, KEY_B, 1, 'zen')
     stubTransport()
 

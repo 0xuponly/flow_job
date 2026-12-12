@@ -64,13 +64,13 @@ export const MAX_PROVIDER_CALL_CAP = 5000
 /**
  * The rolling window the cap is measured over.
  *
- * Deliberately NOT a calendar day: a calendar boundary is something to wait
+ * Four hours, not a calendar day: a calendar boundary is something to wait
  * for, so it can be gamed by idling until midnight and it does not match
  * how free-tier quotas actually reset. A sliding window cannot be gamed
  * that way and needs no "which day is it" special case — the cap is simply
- * "calls in the last 24 hours".
+ * "calls in the last 4 hours".
  */
-export const PROVIDER_SPEND_WINDOW_MS = 24 * 60 * 60 * 1000
+export const PROVIDER_SPEND_WINDOW_MS = 4 * 60 * 60 * 1000
 
 export function isEncryptionAvailable(): boolean {
   return safeStorage.isEncryptionAvailable()
@@ -94,12 +94,12 @@ interface Store {
   board_health: Record<string, number[]>
   board_scan_times: Record<string, number[]>
   /**
-   * Real outbound requests per provider key, as a rolling window of
-   * timestamps. Keyed by `providerKey()` (ai.ts) — one credential, not one
-   * model — because the thing that costs money and gets cut off is the
-   * credential, and twenty models share one free-tier key. Pruned to the
-   * window on every write, so it cannot grow without bound. See
-   * `recordProviderCall` below.
+   * Real outbound requests per provider bucket, as a rolling window of
+   * timestamps. Keyed by `providerKey()` (providerKey.ts) — endpoint plus
+   * credential plus model slug — so each configured model has its own
+   * allowance while two accounts never share one. Pruned to the window on
+   * every write, so it cannot grow without bound. See `recordProviderCall`
+   * below.
    */
   provider_spend: Record<string, ProviderCall[]>
   deleted_jobs: DeletedJobRecord[]

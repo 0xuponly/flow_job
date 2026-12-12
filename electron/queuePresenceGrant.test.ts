@@ -14,7 +14,7 @@
  * automated work. The reviewer reproduced the consequence on a real store:
  * with the cap drained, a row enqueued exactly as Quick Apply enqueues it sat
  * `pending` / `parkedReason: 'provider_cap'` / `manualQueued: true` across
- * **0 outbound requests over 30+ consecutive parked passes and 6.7 hours**.
+ * **0 outbound requests over 30+ consecutive parked passes and hours on end**.
  *
  * And that was not the only path of that shape. Retry (`retryQueueItem`) is
  * the second, and the three `ipcMain` handlers that queue as a rate-limit
@@ -243,7 +243,7 @@ async function drainTheBudget(): Promise<void> {
   const before = wire
   await callAI('sys', 'drain', 0.7, 45_000, undefined, undefined, undefined, { manual: true })
   expect(wire).toBe(before + 1)
-  const key = providerKey({ base_url: BASE_URL, api_key: KEY } as never)
+  const key = providerKey({ base_url: BASE_URL, api_key: KEY, model: 'm0:free' } as never)
   const budget = providerBudget(key)
   expect(budget.used).toBe(budget.cap)
   expect(budget.freeAt).not.toBeNull()
@@ -672,7 +672,7 @@ describe('a click is never refused by the daily budget', () => {
 // ---------------------------------------------------------------------------
 
 describe('the grant cannot be spent twice', () => {
-  it('a provenance-only row sits on the cap for 40 passes and 6.7 hours', async () => {
+  it('a provenance-only row sits on the cap for 20 passes and 3h40m', async () => {
     // The reviewer's probe, kept as a regression: `manualQueued: true` on its
     // own is NOT presence and must not buy a single request, however long the
     // row waits. Model health is cleared before every pass, so the provider is
@@ -687,15 +687,15 @@ describe('the grant cannot be spent twice', () => {
     addAIQueueItem({ type: 'verify', jobId, documentId, manualQueued: true })
 
     const start = Date.now()
-    for (let pass = 1; pass <= 40; pass++) {
+    for (let pass = 1; pass <= 20; pass++) {
       vi.setSystemTime(start + pass * 11 * MINUTE)
       resetModelHealth()
       await processQueue()
     }
-    // 6h40m of passes, well inside a 24h window, so the budget never frees on
+    // 3h40m of passes, inside the 4h window, so the budget never frees on
     // its own and the refusal really is the cap rather than the clock.
-    expect(Date.now() - start).toBeGreaterThan(6 * HOUR)
-    expect(providerBudget(providerKey({ base_url: BASE_URL, api_key: KEY } as never)).used).toBe(1)
+    expect(Date.now() - start).toBeGreaterThan(3 * HOUR)
+    expect(providerBudget(providerKey({ base_url: BASE_URL, api_key: KEY, model: 'm0:free' } as never)).used).toBe(1)
     // The drain is the only request that ever left the app.
     expect(wire).toBe(1)
     expect(recordedTotal()).toBe(1)
@@ -720,14 +720,14 @@ describe('the grant cannot be spent twice', () => {
     enqueueWithGrant(jobId, documentId)
 
     const start = Date.now()
-    for (let pass = 1; pass <= 40; pass++) {
+    for (let pass = 1; pass <= 20; pass++) {
       vi.setSystemTime(start + pass * 11 * MINUTE)
       resetModelHealth()
       await processQueue()
       if (pass === 1) expect(wire, 'the grant must buy its one request').toBe(2)
     }
 
-    // 39 further passes, 39 further opportunities, and not one request. This
+    // 19 further passes, 19 further opportunities, and not one request. This
     // is the number the 12.6x was made of: 369 requests, all `origin=manual`,
     // bought by one click. Here one click buys 1.
     expect(wire).toBe(2)
@@ -1044,7 +1044,7 @@ describe('the size of one grant, measured', () => {
       clearAIQueue()
       resetProviderSpend()
       resetModelHealth()
-      addModel(3)
+      addModel(1)
       stubTransport(200)
       await drainTheBudget()
       stubTransport(429)

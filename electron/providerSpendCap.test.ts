@@ -72,7 +72,7 @@ import {
 import { processQueue } from './aiQueue'
 
 const HOUR = 60 * 60 * 1000
-const DAY = 24 * HOUR
+const WINDOW = 4 * HOUR
 
 /** The user's actual pool shape: one OpenRouter credential, one Zen one. */
 const OPENROUTER = 'https://openrouter.ai/api/v1'
@@ -146,6 +146,11 @@ function addModels(baseUrl: string, apiKey: string, n: number, prefix = 'm'): st
   return ids
 }
 
+/** The bucket for a model on a credential; defaults to the first harness model. */
+function bucketOf(baseUrl: string, apiKey: string, model = 'm0:free'): string {
+  return providerKey({ base_url: baseUrl, api_key: apiKey, model } as never)
+}
+
 /** One job with a CV, enough for a `verify` row to have something to review. */
 let jobSeq = 0
 function jobWithCv(): { jobId: number; documentId: number } {
@@ -198,22 +203,21 @@ describe('the provider key is the credential, not the model', () => {
     }))
   }
 
-  it('twenty free OpenRouter models on one key are ONE bucket', () => {
+  it('twenty free OpenRouter models on one key are twenty buckets', () => {
     const keys = new Set(models(OPENROUTER, OPENROUTER_KEY, 20, 'or').map((m) => providerKey(m as never)))
-    // The number that matters: a per-model cooldown is what left this
-    // credential unbounded, so the bucket has to be the credential's.
-    expect(keys.size).toBe(1)
+    // The cap is an allowance per model, so each model is its own budget.
+    expect(keys.size).toBe(20)
   })
 
-  it("a pool like the user's is exactly TWO buckets: openrouter and opencode/zen", () => {
+  it("a pool like the user's is one bucket per model, across both accounts", () => {
     // 20 free models on the OpenRouter key, 3 free models on the Zen
-    // account. Two credentials, two quotas, two budgets — and emphatically
-    // not one bucket for everything (which would let one provider's
-    // exhaustion silence the other) and not twenty-three.
+    // account: 23 models, 23 allowances. Not one bucket for everything
+    // (that would let one model's exhaustion silence the pool), and the
+    // credential still separates the two accounts.
     const pool = [...models(OPENROUTER, OPENROUTER_KEY, 20, 'or'), ...models(ZEN, ZEN_KEY, 3, 'zen')]
     const keys = new Set(pool.map((m) => providerKey(m as never)))
     expect(pool).toHaveLength(23)
-    expect(keys.size).toBe(2)
+    expect(keys.size).toBe(23)
   })
 
   it('a different base URL is a different provider, whatever the model is called', () => {
@@ -359,31 +363,33 @@ describe('the provider key is the credential, not the model', () => {
 // ---------------------------------------------------------------------------
 
 describe('a rotation cannot spend past the cap', () => {
-  it('twenty models on one credential issue AT MOST the cap in a single pass', async () => {
+  it('one pass spends at most one call per model, each in its own budget', async () => {
     updateSettings({ provider_call_cap: 3 })
     addModels(OPENROUTER, OPENROUTER_KEY, 20)
     stubTransport()
 
     // Every model 429s, so the rotation walks the entire pool rather than
-    // stopping at the first success — which is exactly the situation that
-    // made the credential unbounded: twenty per-model cooldowns, twenty
-    // calls, one key.
+    // stopping at the first success.
     await expect(callAI('sys', 'user')).rejects.toThrow()
 
-    expect(onTheWire()).toBe(3)
-    // ...and the app's own record agrees with the wire, which is the whole
-    // point: the ledger is not a second opinion, it is the same fact.
-    expect(recordedTotal()).toBe(3)
+    // One attempt per model: twenty calls, and twenty separate budgets with
+    // room left (cap 3, one call each).
+    expect(onTheWire()).toBe(20)
+    expect(recordedTotal()).toBe(20)
+    expect(Object.keys(getProviderSpend())).toHaveLength(20)
+    for (const key of Object.keys(getProviderSpend())) {
+      expect(providerBudget(key).used).toBe(1)
+    }
   })
 
   it('a SECOND rotation at the cap issues zero calls', async () => {
-    updateSettings({ provider_call_cap: 3 })
+    updateSettings({ provider_call_cap: 1 })
     addModels(OPENROUTER, OPENROUTER_KEY, 20)
     stubTransport()
 
     await expect(callAI('sys', 'user')).rejects.toThrow()
     const afterFirst = onTheWire()
-    expect(afterFirst).toBe(3)
+    expect(afterFirst).toBe(20)
 
     // Health is cleared so the 429 cooldown CANNOT be what stops this — the
     // budget is the only guard left standing, and it has to hold alone.
@@ -395,10 +401,12 @@ describe('a rotation cannot spend past the cap', () => {
 
   it('the refusal names the provider, the spend, and when it frees up', async () => {
     updateSettings({ provider_call_cap: 2 })
-    addModels(OPENROUTER, OPENROUTER_KEY, 3)
+    addModels(OPENROUTER, OPENROUTER_KEY, 1)
     stubTransport()
 
-    await expect(callAI('sys', 'user')).rejects.toThrow(ProviderCapError)
+    await expect(callAI('sys', 'user')).rejects.toThrow()
+    resetModelHealth()
+    await expect(callAI('sys', 'user 1b')).rejects.toThrow()
     resetModelHealth()
     const err = await callAI('sys', 'user 2').catch((e: Error) => e)
 
@@ -412,9 +420,9 @@ describe('a rotation cannot spend past the cap', () => {
     // of "of 50", which reads as 579 manual calls against a cap of 50 — the
     // exact pairing the assessment's §4.3 complained about, reproduced on a
     // real 629-call ledger.
-    expect(err.message).toMatch(/2 calls in the last 24h against a cap of 2/)
+    expect(err.message).toMatch(/2 calls in the last 4h against a cap of 2/)
     expect(err.message).toMatch(/\(2 automated\)/)
-    expect(err.message).not.toMatch(/automated of \d+ in the last 24h/)
+    expect(err.message).not.toMatch(/automated of \d+ in the last 4h/)
     expect(err.message).toMatch(/frees at/i)
     expect(err.message).toMatch(/Generate, Regenerate, Verify and Tailor still run/)
     // No key, and no provider id, in the message the queue panel shows.
@@ -435,35 +443,36 @@ describe('a rotation cannot spend past the cap', () => {
 
 describe('exhausting one provider does not silence the other', () => {
   it('the second provider keeps serving after the first is spent', async () => {
-    // The user's actual pool, built up in the order the failure happened:
-    // twenty free OpenRouter models first, then the Zen account.
     updateSettings({ provider_call_cap: 2 })
-    addModels(OPENROUTER, OPENROUTER_KEY, 20, 'or')
+    addModels(OPENROUTER, OPENROUTER_KEY, 1, 'or')
     stubTransport()
-    const orKey = providerKey({ base_url: OPENROUTER, api_key: OPENROUTER_KEY } as never)
+    const orKey = bucketOf(OPENROUTER, OPENROUTER_KEY, 'or0:free')
 
-    // Drain OpenRouter on its own. Twenty models, one credential, two calls:
-    // the per-model cooldown is what used to make this twenty.
+    // Drain OpenRouter's one model: two passes, then it is at its cap.
     await expect(callAI('sys', 'openrouter please')).rejects.toThrow()
+    resetModelHealth()
+    await expect(callAI('sys', 'openrouter again')).rejects.toThrow()
     const drainedWire = onTheWire()
     expect(drainedWire).toBe(2)
     expect(providerBudget(orKey).used).toBe(2)
     expect(providerBudget(orKey).freeAt).not.toBeNull()
 
-    // Now the Zen account is added. The rotation walks PAST every OpenRouter
-    // model — all six of them are refused, at zero cost — and spends on the
-    // other credential, which is entirely unaffected.
-    addModels(ZEN, ZEN_KEY, 3, 'zen')
+    // Now the Zen account is added. The rotation walks PAST the spent
+    // OpenRouter model at zero cost and spends on the other credential.
+    addModels(ZEN, ZEN_KEY, 1, 'zen')
     resetModelHealth()
     stubTransport()
-    const zenKey = providerKey({ base_url: ZEN, api_key: ZEN_KEY } as never)
+    const zenKey = bucketOf(ZEN, ZEN_KEY, 'zen0:free')
     expect(providerBudget(zenKey).used).toBe(0)
 
-    await expect(callAI('sys', 'zen please')).rejects.toThrow(ProviderCapError)
+    await expect(callAI('sys', 'zen please')).rejects.toThrow()
+    expect(providerBudget(zenKey).used).toBe(1)
 
-    // Zen spent its own budget of 2, and OpenRouter's stayed at 2: the two
-    // ledgers are independent, and the wire moved exactly as much as Zen did
-    // and not one call more for the six models it walked past.
+    // Zen's budget fills on its own schedule, and OpenRouter's stays put.
+    resetModelHealth()
+    await expect(callAI('sys', 'zen again')).rejects.toThrow()
+    resetModelHealth()
+    await expect(callAI('sys', 'zen third')).rejects.toThrow(ProviderCapError)
     expect(providerBudget(zenKey).used).toBe(2)
     expect(providerBudget(orKey).used).toBe(2)
     expect(onTheWire()).toBe(drainedWire + 2)
@@ -471,13 +480,13 @@ describe('exhausting one provider does not silence the other', () => {
 
   it('both budgets are independent, and only both being spent stops the pool', async () => {
     updateSettings({ provider_call_cap: 2 })
-    addModels(OPENROUTER, OPENROUTER_KEY, 4, 'or')
-    addModels(ZEN, ZEN_KEY, 4, 'zen')
+    addModels(OPENROUTER, OPENROUTER_KEY, 1, 'or')
+    addModels(ZEN, ZEN_KEY, 1, 'zen')
     stubTransport()
 
-    // Drain both, resetting health between so neither the 429 cooldown nor
-    // an unrelated failure can be what ends the rotation.
-    for (const prompt of ['a', 'b', 'c', 'd']) {
+    // Two passes over both models: each pass spends one call per model, so
+    // each of the two budgets ends at its cap of two.
+    for (const prompt of ['a', 'b']) {
       resetModelHealth()
       await callAI('sys', prompt).catch(() => undefined)
     }
@@ -485,34 +494,29 @@ describe('exhausting one provider does not silence the other', () => {
     expect(total).toBe(4)
     expect(onTheWire()).toBe(4)
 
-    // Four calls for a pool of eight models at a cap of two each: the
-    // bound is per provider, so it is 2 + 2 and not 2 overall.
-    expect(total).toBe(4)
-
     resetModelHealth()
-    const err = await callAI('sys', 'e').catch((e: Error) => e)
+    const err = await callAI('sys', 'c').catch((e: Error) => e)
     expect(err).toBeInstanceOf(ProviderCapError)
     expect(onTheWire()).toBe(4)
-    // Both providers named, because both are the reason.
+    // Both models named, because both are the reason.
     expect(err.message).toContain('openrouter.ai')
     expect(err.message).toContain('opencode.ai')
   })
 
-  it('one credential exhausts only its OWN models', async () => {
+  it('spending one model leaves every other model its own budget', async () => {
     updateSettings({ provider_call_cap: 1 })
-    addModels(OPENROUTER, OPENROUTER_KEY, 4, 'or')
-    addModels(ZEN, ZEN_KEY, 4, 'zen')
-    stubTransport()
+    addModels(OPENROUTER, OPENROUTER_KEY, 2, 'or')
+    stubTransport({ status: 200 })
 
-    await callAI('sys', 'a').catch(() => undefined)
-    resetModelHealth()
+    // The rotation stops at the first success, so only the first model is
+    // called. The second model's budget is untouched and can serve next.
+    await callAI('sys', 'a')
+    const written = Object.keys(getProviderSpend())
+    expect(written).toHaveLength(1)
+    expect(providerBudget(written[0]).used).toBe(1)
 
-    const orKey = providerKey({ base_url: OPENROUTER, api_key: OPENROUTER_KEY } as never)
-    const zenKey = providerKey({ base_url: ZEN, api_key: ZEN_KEY } as never)
-    expect(providerBudget(orKey).used).toBe(1)
-    expect(providerBudget(zenKey).used).toBe(1)
-    expect(providerBudget(orKey).freeAt).not.toBeNull()
-    expect(providerBudget(zenKey).freeAt).not.toBeNull()
+    await callAI('sys', 'b')
+    expect(Object.keys(getProviderSpend())).toHaveLength(2)
   })
 })
 
@@ -522,11 +526,11 @@ describe('exhausting one provider does not silence the other', () => {
 
 describe('the cap is a rolling window, not a calendar day', () => {
   it('crossing midnight does NOT reset it', async () => {
-    // 23:30 on the 10th, cap of 2 on two models.
+    // 23:30 on the 10th, cap of 1 on two models.
     const late = new Date(2026, 2, 10, 23, 30, 0).getTime()
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(late)
-    updateSettings({ provider_call_cap: 2 })
+    updateSettings({ provider_call_cap: 1 })
     addModels(OPENROUTER, OPENROUTER_KEY, 2)
     stubTransport()
 
@@ -541,30 +545,30 @@ describe('the cap is a rolling window, not a calendar day', () => {
     expect(onTheWire()).toBe(2)
   })
 
-  it('the budget frees as the window slides, one full day after the FIRST call', async () => {
+  it('the budget frees as the window slides, one full window after the FIRST call', async () => {
     const t0 = new Date(2026, 2, 10, 12, 0, 0).getTime()
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(t0)
-    updateSettings({ provider_call_cap: 2 })
+    updateSettings({ provider_call_cap: 1 })
     addModels(OPENROUTER, OPENROUTER_KEY, 2)
     stubTransport()
 
     await expect(callAI('sys', 'first')).rejects.toThrow()
     expect(onTheWire()).toBe(2)
-    const key = providerKey({ base_url: OPENROUTER, api_key: OPENROUTER_KEY } as never)
+    const key = bucketOf(OPENROUTER, OPENROUTER_KEY)
     // The oldest in-window call is the one that frees first.
-    expect(providerBudget(key).freeAt).toBe(t0 + DAY)
+    expect(providerBudget(key).freeAt).toBe(t0 + WINDOW)
 
-    // 23h in, the second call is still inside the window and the budget is
+    // 3h in, the second call is still inside the window and the budget is
     // still full.
-    vi.setSystemTime(t0 + 23 * HOUR)
+    vi.setSystemTime(t0 + 3 * HOUR)
     resetModelHealth()
-    await expect(callAI('sys', '23h')).rejects.toThrow(ProviderCapError)
+    await expect(callAI('sys', '3h')).rejects.toThrow(ProviderCapError)
     expect(onTheWire()).toBe(2)
 
-    // Past 24h from the FIRST call, that call has aged out and the provider
+    // Past 4h from the FIRST call, that call has aged out and the provider
     // is available again — without any midnight having been involved.
-    vi.setSystemTime(t0 + DAY + 1)
+    vi.setSystemTime(t0 + WINDOW + 1)
     resetModelHealth()
     const before = onTheWire()
     await callAI('sys', 'after the window').catch(() => undefined)
@@ -579,17 +583,18 @@ describe('the cap is a rolling window, not a calendar day', () => {
     updateSettings({ provider_call_cap: 1000 })
     addModels(OPENROUTER, OPENROUTER_KEY, 1)
     stubTransport({ status: 200 })
-    const key = providerKey({ base_url: OPENROUTER, api_key: OPENROUTER_KEY } as never)
+    const key = bucketOf(OPENROUTER, OPENROUTER_KEY)
 
     for (let i = 0; i < 5; i++) {
-      vi.setSystemTime(t0 + i * HOUR)
+      // Half-hour spacing keeps all five inside the 4h window.
+      vi.setSystemTime(t0 + i * (HOUR / 2))
       await callAI('sys', `p${i}`).catch(() => undefined)
     }
     expect(getProviderSpend()[key]).toHaveLength(5)
 
-    // Two days later: every one of those has aged out of the window, so the
+    // Two windows later: every one of those has aged out of the window, so the
     // persisted record does not keep them (and does not keep costing disk).
-    vi.setSystemTime(t0 + 2 * DAY + 1)
+    vi.setSystemTime(t0 + 2 * WINDOW + 1)
     resetModelHealth()
     await callAI('sys', 'much later').catch(() => undefined)
     expect(getProviderSpend()[key]).toHaveLength(1)
@@ -602,7 +607,7 @@ describe('the cap is a rolling window, not a calendar day', () => {
 
 describe('the cap outlives the process', () => {
   it('a store reload — the restart — finds the budget already spent', async () => {
-    updateSettings({ provider_call_cap: 2 })
+    updateSettings({ provider_call_cap: 1 })
     addModels(OPENROUTER, OPENROUTER_KEY, 2)
     stubTransport()
 
@@ -632,13 +637,16 @@ describe('the cap outlives the process', () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
 
     // Read it back through the raw store accessors rather than through
-    // ai.ts, so this asserts where the fact LIVES.
+    // ai.ts, so this asserts where the fact LIVES. One entry per model now,
+    // in one bucket per model.
     const written = getProviderSpend()
     const keys = Object.keys(written)
-    expect(keys).toHaveLength(1)
-    expect(written[keys[0]].length).toBe(2)
-    expect(written[keys[0]][0]).toMatchObject({ manual: false })
-    expect(typeof written[keys[0]][0].at).toBe('number')
+    expect(keys).toHaveLength(2)
+    for (const key of keys) {
+      expect(written[key]).toHaveLength(1)
+      expect(written[key][0]).toMatchObject({ manual: false })
+      expect(typeof written[key][0].at).toBe('number')
+    }
   })
 
   it('the setting itself survives the restart', async () => {
@@ -660,7 +668,7 @@ describe('every request that goes out is counted, whatever comes back', () => {
     addModels(OPENROUTER, OPENROUTER_KEY, 1)
   })
 
-  const key = () => providerKey({ base_url: OPENROUTER, api_key: OPENROUTER_KEY } as never)
+  const key = () => bucketOf(OPENROUTER, OPENROUTER_KEY)
 
   it('a 429 counts', async () => {
     updateSettings({ provider_call_cap: 50 })
@@ -710,8 +718,7 @@ describe('every request that goes out is counted, whatever comes back', () => {
   it('a refused request is NOT counted — it never went out', async () => {
     // The mirror image, and the one that would make the number a lie in the
     // other direction: 100 refusals must not look like 100 requests.
-    updateSettings({ provider_call_cap: 2 })
-    addModels(OPENROUTER, OPENROUTER_KEY, 8, 'more')
+    updateSettings({ provider_call_cap: 1 })
     stubTransport({ status: 429 })
 
     await expect(callAI('sys', 'user')).rejects.toThrow()
@@ -719,8 +726,8 @@ describe('every request that goes out is counted, whatever comes back', () => {
       resetModelHealth()
       await expect(callAI('sys', `prompt ${i}`)).rejects.toThrow(ProviderCapError)
     }
-    expect(onTheWire()).toBe(2)
-    expect(providerBudget(key()).used).toBe(2)
+    expect(onTheWire()).toBe(1)
+    expect(providerBudget(key()).used).toBe(1)
   })
 })
 
@@ -731,17 +738,18 @@ describe('every request that goes out is counted, whatever comes back', () => {
 describe('manual work is never capped — and is never free', () => {
   it('a manual call at the cap still goes out', async () => {
     updateSettings({ provider_call_cap: 2 })
-    addModels(OPENROUTER, OPENROUTER_KEY, 4)
+    addModels(OPENROUTER, OPENROUTER_KEY, 1)
     stubTransport({ status: 429 })
 
     await expect(callAI('sys', 'auto one')).rejects.toThrow()
     resetModelHealth()
-    await expect(callAI('sys', 'auto two')).rejects.toThrow(ProviderCapError)
+    await expect(callAI('sys', 'auto two')).rejects.toThrow()
+    resetModelHealth()
+    await expect(callAI('sys', 'auto three')).rejects.toThrow(ProviderCapError)
     expect(onTheWire()).toBe(2)
 
-    // At the cap. The user pressed a button; the request happens — on all
-    // four models if the rotation needs them, which is the point: manual work
-    // is not rationed, it is only counted.
+    // At the cap. The user pressed a button; the request happens: manual
+    // work is not rationed, it is only counted.
     resetModelHealth()
     stubTransport({ status: 200 })
     const result = await callAI('sys', 'manual', 0.7, 45_000, undefined, undefined, undefined, { manual: true })
@@ -753,7 +761,7 @@ describe('manual work is never capped — and is never free', () => {
     updateSettings({ provider_call_cap: 2 })
     addModels(OPENROUTER, OPENROUTER_KEY, 2)
     stubTransport({ status: 200 })
-    const key = providerKey({ base_url: OPENROUTER, api_key: OPENROUTER_KEY } as never)
+    const key = bucketOf(OPENROUTER, OPENROUTER_KEY)
 
     for (let i = 0; i < 4; i++) {
       await callAI('sys', `manual ${i}`, 0.7, 45_000, undefined, undefined, undefined, { manual: true })
@@ -767,21 +775,22 @@ describe('manual work is never capped — and is never free', () => {
     expect(budget.automated).toBe(0)
   })
 
-  it('manual and automated calls share the one budget', async () => {
+  it('manual and automated calls share one model\'s budget', async () => {
     updateSettings({ provider_call_cap: 3 })
-    addModels(OPENROUTER, OPENROUTER_KEY, 2)
+    addModels(OPENROUTER, OPENROUTER_KEY, 1)
     stubTransport({ status: 200 })
-    const key = providerKey({ base_url: OPENROUTER, api_key: OPENROUTER_KEY } as never)
+    const key = bucketOf(OPENROUTER, OPENROUTER_KEY)
 
     await callAI('sys', 'auto', 0.7, 45_000)
     await callAI('sys', 'manual', 0.7, 45_000, undefined, undefined, undefined, { manual: true })
     const budget = providerBudget(key)
     expect(budget.automated).toBe(1)
     expect(budget.manual).toBe(1)
-    // ...and the third automated call is refused, because the manual one
-    // spent real budget on the same credential.
+    // ...and the next automated call fills it, because the manual one spent
+    // real budget on the same model.
     resetModelHealth()
     await callAI('sys', 'auto 2', 0.7, 45_000).catch(() => undefined)
+    resetModelHealth()
     await callAI('sys', 'auto 3', 0.7, 45_000).catch(() => undefined)
     expect(providerBudget(key).used).toBe(3)
   })
@@ -799,7 +808,7 @@ describe('manual work is never capped — and is never free', () => {
     // it is promoted — but nothing in the processor is ever attended, so it
     // is not what the cap reads.
     updateSettings({ provider_call_cap: 1 })
-    addModels(OPENROUTER, OPENROUTER_KEY, 2)
+    addModels(OPENROUTER, OPENROUTER_KEY, 1)
     const { jobId, documentId } = jobWithCv()
     addAIQueueItem({ type: 'verify', jobId, documentId, manualQueued: true })
     stubTransport({ status: 200, content: '{"score":90,"passed":true,"feedback":"ok"}' })

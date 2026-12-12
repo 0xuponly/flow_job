@@ -34,14 +34,14 @@ function backoffMs(item: AIQueueItem): number {
  *
  * A `ProviderCapError` is not a failure, it is a full stop sign: the app
  * decided this work on its own, the credential it was going to pay for has
- * no allowance left in this rolling 24h window, and the window frees on a
+ * no allowance left in this rolling 4h window, and the window frees on a
  * schedule `nextProviderCapFreeAt` already knows. So the row is put back at
  * the front of the queue — `pending`, with the provider's own message on it —
  * and is neither counted as an attempt nor charged a revival.
  *
  * WHY THE OLD LADDER WAS WRONG FOR IT. A rate limit clears in a minute, so
  * ten attempts over ~2h33m of backoff and three revivals four hours apart is
- * the right budget for one. A cap clears in up to 24h, and the same ladder
+ * the right budget for one. A cap clears in up to 4h, and the same ladder
  * spent all of it and then declared the row terminally `failed` at 22.07h
  * into the window — with the provider still capped and ~1.9h of budget left
  * to free. Work the app had decided to do on its own was destroyed by a
@@ -642,11 +642,11 @@ async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
   //      arrived in the gap was destroyed by a claim that had already
   //      authorised its work on an older press, and the press the user was
   //      actually waiting on became capped work — parked on the budget for up
-  //      to 24h, disclosed only in the drawer.
+  //      to 4h, disclosed only in the drawer.
   //   5. There is no expiry, deliberately. A grant waits for a claim however
   //      long the row is not claimed — behind a deep backlog, or through a
   //      provider cooldown, which is exactly the state the reviewer's probe
-  //      was taken in. Expiring it would put the 24-hour park straight back
+  //      was taken in. Expiring it would put the 4-hour park straight back
   //      for a press nobody has cancelled.
   //
   // The invariant, stated once: A USER-INITIATED ACTION IS NEVER REFUSED BY
@@ -718,7 +718,7 @@ async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
     // SNAPSHOT held a grant, and then cleared whatever was actually on the
     // row. A press landing in that gap lost its grant to a claim that had
     // already spent an older one and became capped work, parked on the budget
-    // for up to 24h. Conditioned on `grant` — the value from the row as it
+    // for up to 4h. Conditioned on `grant` — the value from the row as it
     // is NOW — the clear is identity-bearing: the grant consumed and the
     // grant cleared are the same grant, always.
     //
@@ -1525,7 +1525,7 @@ function reviveInMemory(item: AIQueueItem): AIQueueItem {
  * difference between reviving and answering. Reviving puts the row back in
  * line; `retryQueueItem` adds the grant on top, because a press of Retry is
  * a person asking for this work to run NOW, so the row's next claim must be
- * one the daily budget cannot refuse. Leaving a live grant alone rather than
+ * one the call budget cannot refuse. Leaving a live grant alone rather than
  * clobbering it is what makes this write safe to share with the duplicate
  * path in `enqueue`, where the same gesture arms it.
  */
@@ -2109,7 +2109,7 @@ export function enqueue(
       patch.manualQueued = true
     }
     // And it makes the row PRESENT, so a press of Generate against a row
-    // that is already queued still gets an answer the daily budget cannot
+    // that is already queued still gets an answer the call budget cannot
     // refuse. This is the duplicate-path half of the grant: the row existed,
     // so there is nothing new to create, and without this the SECOND press
     // would be the one press the cap could park.

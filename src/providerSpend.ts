@@ -33,7 +33,7 @@
 export interface ProviderSpend {
   /** Host of the provider, or `<unclassifiable base URL>`. Never a path. */
   label: string
-  /** Total real calls inside the rolling 24h window, automated and manual. */
+  /** Total real calls inside the rolling 4h window, automated and manual. */
   used: number
   /** Of those, the ones the app issued on its own. */
   automated: number
@@ -110,17 +110,14 @@ export const PROVIDER_SPEND_POLL_MS = 10_000
 
 const HOUR = 60 * 60 * 1000
 /**
- * The spend window, in ms — the same 24 hours as `PROVIDER_SPEND_WINDOW_MS`
- * in electron/database.ts, and duplicated here because this is the renderer
- * and cannot import a main-process constant.
+ * One calendar day, in ms.
  *
- * It is used only to turn a difference of two local midnights into a count of
- * days, which is why the duplication is tolerable: it is a calendar step, not
- * the window the ledger keeps. If the window ever stopped being exactly a
- * day this would need to move with it — and the drift test in
- * `electron/providerSpend.test.ts` is what would say so.
+ * Only ever used to turn a difference of two local midnights into a count of
+ * days. It is deliberately NOT the spend window (`PROVIDER_SPEND_WINDOW_MS`
+ * in electron/database.ts, now 4 hours): "which day is this moment on" is a
+ * 24-hour question no matter how short the rolling cap window gets.
  */
-const SPEND_WINDOW_MS = 24 * HOUR
+const DAY_MS = 24 * HOUR
 
 function startOfLocalDay(at: number): number {
   const d = new Date(at)
@@ -135,7 +132,7 @@ function startOfLocalDay(at: number): number {
  *
  * Same three rules, for the same reason each of them exists there:
  *
- *   * the DAY is always named, because a cap frees on a rolling 24h window
+ *   * the DAY is always named, because a cap frees on a rolling 4h window
  *     and so the moment it frees is routinely tomorrow's. A bare "02:04
  *     a.m." cannot say which day, and the only 02:04 a reader has on the day
  *     they read it is one that has already gone by — measured on 2026-10-05,
@@ -168,7 +165,7 @@ function startOfLocalDay(at: number): number {
 function clockTime(at: number, now: number, alwaysNameDay = false): string {
   const when = new Date(at)
   const time = when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-  const days = Math.round((startOfLocalDay(at) - startOfLocalDay(now)) / SPEND_WINDOW_MS)
+  const days = Math.round((startOfLocalDay(at) - startOfLocalDay(now)) / DAY_MS)
   if (!alwaysNameDay && days <= 0 && at - now < HOUR) {
     // Only a time minutes away is unambiguous without naming the day: it is
     // about to happen either way, so the words cannot be out of date.
@@ -186,9 +183,9 @@ function clockTime(at: number, now: number, alwaysNameDay = false): string {
  * it are the number the app SPENT, and the ledger they come from is being
  * spent by the background queue the whole time this tab is open. So every one
  * of those rows is a measurement taken at a moment, and the page used to keep
- * showing one with nothing on it saying when — "4 calls in the last 24h
+ * showing one with nothing on it saying when — "4 calls in the last 4h
  * against a cap of 50" stayed on screen through a sweep that took the ledger
- * to 200, reading exactly like a fresh number. Across the 24h boundary the
+ * to 200, reading exactly like a fresh number. Across the 4h boundary the
  * same copy stops being merely out of date and starts being wrong: a row read
  * at 23:50 naming a budget that frees at 01:20 is still on screen at 01:30,
  * describing a provider that has room again and refusing nothing.
@@ -230,7 +227,7 @@ export function providerSpendCountLine(row: ProviderSpend): string {
   const split = row.manual > 0
     ? `${row.automated} automated, ${row.manual} manual`
     : `${row.automated} automated`
-  return `${row.used} calls in the last 24h against a cap of ${row.cap} (${split})`
+  return `${row.used} calls in the last 4h against a cap of ${row.cap} (${split})`
 }
 
 /**

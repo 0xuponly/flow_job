@@ -587,7 +587,7 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
   }
 
   // A BUTTON, which is what makes `api.tailorDocument` the right channel here:
-  // it is the one whose handler may spend the user's daily budget and whose
+  // it is the one whose handler may spend the user's call budget and whose
   // queue row may carry the one-shot grant. The sweep above deliberately does
   // not come through here, and why is a comment on THAT function.
   async function handleTailor(type: 'cv' | 'cover_letter') {

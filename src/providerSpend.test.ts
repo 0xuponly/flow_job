@@ -69,7 +69,7 @@ function row(over: Partial<ProviderSpend> = {}): ProviderSpend {
 
 describe('the count line pairs the spend with the cap it is measured against', () => {
   it('names the total, the window and the cap', () => {
-    expect(providerSpendCountLine(row())).toBe('12 calls in the last 24h against a cap of 50 (12 automated)')
+    expect(providerSpendCountLine(row())).toBe('12 calls in the last 4h against a cap of 50 (12 automated)')
   })
 
   it('reports the measured ledger rather than the cap the user typed', () => {
@@ -81,7 +81,7 @@ describe('the count line pairs the spend with the cap it is measured against', (
     // The split is a parenthetical, not the thing standing between the reader
     // and the cap: "50 automated, 579 manual of 50" was the wording that read
     // as 579 against a cap of 50.
-    expect(said).toBe('629 calls in the last 24h against a cap of 50 (50 automated, 579 manual)')
+    expect(said).toBe('629 calls in the last 4h against a cap of 50 (50 automated, 579 manual)')
   })
 
   it('keeps the manual and automated counts legible rather than summing them away', () => {
@@ -164,7 +164,7 @@ describe('a free time is named only when there is one, and never in the past', (
     expect(said).toMatch(/not known yet/)
     // The spend is still reported by the other line: dropping the time is not
     // the same as dropping the fact.
-    expect(providerSpendCountLine(row({ used: 629, automated: 50, manual: 579 }))).toMatch(/in the last 24h/)
+    expect(providerSpendCountLine(row({ used: 629, automated: 50, manual: 579 }))).toMatch(/in the last 4h/)
   })
 
   it('takes the moment it is handed, not one it reads for itself', () => {
@@ -199,7 +199,7 @@ describe('a ledger the app cannot trust is qualified, not hidden', () => {
     expect(lines[0].text).toBe(providerSpendSkewLine())
     // The count is still there — hiding it would hide the anomaly rather than
     // fix it — and it is still the number, not a replacement for one.
-    expect(lines[1].text).toMatch(/4 calls in the last 24h/)
+    expect(lines[1].text).toMatch(/4 calls in the last 4h/)
   })
 
   it('names no free moment on a skewed ledger, whose freeAt is arithmetic over untrusted stamps', () => {

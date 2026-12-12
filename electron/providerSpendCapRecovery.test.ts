@@ -81,6 +81,7 @@ import { processQueue } from './aiQueue'
 
 const HOUR = 60 * 60 * 1000
 const DAY = 24 * HOUR
+const WINDOW = 4 * HOUR
 
 const OPENROUTER = 'https://openrouter.ai/api/v1'
 const KEY_A = 'sk-or-key-aaaaaaaaaaaaaaaa'
@@ -122,8 +123,8 @@ function addModels(baseUrl: string, apiKey: string, n: number, prefix = 'm'): vo
   }
 }
 
-function bucketOf(baseUrl: string, apiKey: string): string {
-  return providerKey({ base_url: baseUrl, api_key: apiKey } as never)
+function bucketOf(baseUrl: string, apiKey: string, model = 'm0:free'): string {
+  return providerKey({ base_url: baseUrl, api_key: apiKey, model } as never)
 }
 
 let jobSeq = 0
@@ -251,7 +252,7 @@ describe('an automatic score_fit row at the cap is parked, like every other lane
     // intent: two automated lanes, one ProviderCapError, two fates — because
     // only one of them let the error escape.
     updateSettings({ provider_call_cap: 1 })
-    addModels(OPENROUTER, KEY_A, 2)
+    addModels(OPENROUTER, KEY_A, 1)
     const { jobId, documentId } = jobWithCv()
 
     await callAI('sys', 'drain').catch(() => undefined)
@@ -318,7 +319,7 @@ describe('a manual-origin row cannot spend past the cap unattended', () => {
     vi.setSystemTime(t0)
 
     updateSettings({ provider_call_cap: 1 })
-    addModels(OPENROUTER, KEY_A, 2)
+    addModels(OPENROUTER, KEY_A, 1)
     const { jobId, documentId } = jobWithCv()
 
     // Spend the budget on the first pass, so this row meets a full one.
@@ -335,7 +336,11 @@ describe('a manual-origin row cannot spend past the cap unattended', () => {
     for (let i = 0; i < 200; i++) {
       const row = getAIQueue().find((q) => q.jobId === jobId)
       if (!row || row.status === 'failed') break
-      vi.setSystemTime(Math.max(Date.now(), row.nextRetryAt))
+      const next = Math.max(Date.now(), row.nextRetryAt)
+      // Stay inside the cap window. Once it frees the row runs, which is
+      // the next test's job, not this one's.
+      if (next >= t0 + WINDOW) break
+      vi.setSystemTime(next)
       await processQueue()
     }
 
@@ -361,11 +366,11 @@ describe('a manual-origin row cannot spend past the cap unattended', () => {
 })
 
 // ---------------------------------------------------------------------------
-// 7. A RATE LIMIT CLEARS IN A MINUTE. A CAP CLEARS IN UP TO 24 HOURS.
+// 7. A RATE LIMIT CLEARS IN A MINUTE. A CAP CLEARS IN UP TO 4 HOURS.
 // ---------------------------------------------------------------------------
 
-describe('a capped row stays parked for the whole 24h window', () => {
-  it('the row is still pending for the whole 24h window', async () => {
+describe('a capped row stays parked for the whole 4h window', () => {
+  it('the row is still pending for the whole 4h window', async () => {
     const t0 = new Date(2026, 2, 10, 9, 0, 0).getTime()
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(t0)
@@ -377,8 +382,8 @@ describe('a capped row stays parked for the whole 24h window', () => {
     await callAI('sys', 'drain').catch(() => undefined)
     resetModelHealth()
 
-    // The budget frees 24h after the FIRST recorded call.
-    expect(providerBudget(bucketOf(OPENROUTER, KEY_A)).freeAt).toBe(t0 + DAY)
+    // The budget frees 4h after the FIRST recorded call.
+    expect(providerBudget(bucketOf(OPENROUTER, KEY_A)).freeAt).toBe(t0 + WINDOW)
 
     addAIQueueItem({ type: 'verify', jobId, documentId, manualQueued: false })
 
@@ -499,9 +504,9 @@ describe('editing a model row does not hand the account a new allowance', () => 
     await callAI('sys', 'drain').catch(() => undefined)
     saveApiModels(listApiModels().map((m) => ({ ...m, api_key: KEY_B })))
 
-    // Two days on, with the live bucket being written to. The abandoned key's
+    // Well past the window, with the live bucket being written to. The abandoned key's
     // array is never rewritten, so a write-time-only prune would leave it.
-    vi.setSystemTime(t0 + 2 * DAY)
+    vi.setSystemTime(t0 + 2 * WINDOW)
     resetModelHealth()
     await callAI('sys', 'much later').catch(() => undefined)
 
@@ -603,11 +608,10 @@ describe('the bucket is per CREDENTIAL, and the free tier is per ACCOUNT', () =>
     resetModelHealth()
     await callAI('sys', 'two').catch(() => undefined)
 
-    expect(providerBudget(bucketOf(OPENROUTER, KEY_A)).used).toBe(1)
-    expect(providerBudget(bucketOf(OPENROUTER, KEY_B)).used).toBe(1)
-    // Two calls against a single account whose documented free allowance is
-    // per account — so at cap 50 the app spends 50 before the provider's own
-    // counter has seen 25.
+    expect(providerBudget(bucketOf(OPENROUTER, KEY_A, 'a0:free')).used).toBe(1)
+    expect(providerBudget(bucketOf(OPENROUTER, KEY_B, 'b0:free')).used).toBe(1)
+    // Two calls, one per key, each against its own allowance: the app's cap is
+    // per model bucket, so neither key can spend the other's budget.
     expect(calls).toBe(2)
   })
 })

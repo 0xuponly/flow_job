@@ -54,9 +54,8 @@ export function modelKey(model: ApiModelConfig): string {
 // called twenty times the moment those lapse — and what gets cut off when a
 // free tier runs dry is the KEY, not the model.
 //
-// So the bucket is derived the same way `modelKey` derives its key — from
-// the base URL / the credential, never from the model name — as
-// `normalised endpoint + credential fingerprint`:
+// So the bucket is derived from the base URL, the credential AND the model
+// slug:
 //
 //   * the endpoint, so a model on a different base URL is its own provider
 //     (opencode Zen and OpenRouter never share a budget), compared
@@ -65,16 +64,22 @@ export function modelKey(model: ApiModelConfig): string {
 //     are one provider rather than two;
 //   * the credential, so two keys against the same host are two budgets —
 //     each key has its own allowance, and the thing being protected is the
-//     key. Two keys on one account therefore get TWO budgets, which is more
-//     permissive than OpenRouter's own per-account free tier; the cap is a
-//     ceiling the app puts on itself, and this is the unit it chose. The
-//     route that made that choice abusable — editing a model's key to get
-//     the same account a new allowance — is closed in `saveApiModels`,
-//     which carries the spend across a key edit instead of orphaning it.
+//     key;
+//   * the model slug, because the cap is an allowance PER MODEL. A rotation
+//     of ten models behind one key is the normal shape of this app, and one
+//     shared pool let a single busy model spend everyone else's allowance.
+//     Now one model's exhaustion cannot silence another, and the cap the
+//     user types means what the Models tab shows: 50 for each model.
+//
+// The cost of that choice is stated rather than hidden: N models on one key
+// get N allowances, so the app's total self-imposed bound grows with the
+// model list. That is the trade the owner asked for; the credential stays in
+// the key, so two accounts never share an allowance and a key rotation still
+// carries its spend across (see `providerKeyMoved`).
 //
 // The credential is stored as a one-way hash, never as the key and never as
-// a fragment of it, so the persisted ledger can match two models that share a
-// credential without the store holding one.
+// a fragment of it, so the persisted ledger can match two models that share
+// a credential without the store holding one.
 // -------------------------------------------------------------------------
 
 /**
@@ -167,7 +172,25 @@ export function providerKey(model: ApiModelConfig): string {
     }
     return key
   }
-  return `${endpoint.key}#${credentialFingerprint(model.api_key)}`
+  return `${endpoint.key}#${credentialFingerprint(model.api_key)}#${providerModelIdentity(model)}`
+}
+
+/**
+ * The model's share of a provider bucket: its API model slug, lowercased.
+ *
+ * The slug rather than the store id because a budget is an allowance at the
+ * PROVIDER for a MODEL, and the slug is the model's identity on the wire: two
+ * cards naming the same slug against the same endpoint and key are the same
+ * model as far as the provider can tell, and share one allowance. An unsaved
+ * or blank card has no slug yet, and is bucketed as `anonymous` rather than
+ * by its store id so the label stays readable and a blank card cannot mint a
+ * fresh allowance every time it is re-saved.
+ */
+export function providerModelIdentity(
+  model: Pick<ApiModelConfig, 'base_url' | 'model'>
+): string {
+  const slug = (model.model ?? '').trim().toLowerCase()
+  return slug || 'anonymous'
 }
 
 /**
@@ -176,9 +199,9 @@ export function providerKey(model: ApiModelConfig): string {
  *
  * `saveApiModels` uses this to answer "did the user rotate this model's
  * credential, or move it to another provider?" without re-deriving the
- * rule. `true` means the endpoint is unchanged and the credential is not:
- * the same account, wearing a new key, and the spend already recorded
- * against the old bucket belongs to the new one.
+ * rule. `true` means the endpoint and the model are unchanged and the
+ * credential is not: the same account, wearing a new key, and the spend
+ * already recorded against the old bucket belongs to the new one.
  *
  * Both null for an unclassifiable base URL, because `null` is also how an
  * unclassifiable endpoint reports itself and there is no way to tell an
@@ -187,12 +210,15 @@ export function providerKey(model: ApiModelConfig): string {
  * note on `providerKey`'s unclassifiable branch.
  */
 export function providerKeyMoved(
-  before: Pick<ApiModelConfig, 'base_url' | 'api_key'> | undefined,
-  after: Pick<ApiModelConfig, 'base_url' | 'api_key'>
+  before: Pick<ApiModelConfig, 'base_url' | 'model' | 'api_key'> | undefined,
+  after: Pick<ApiModelConfig, 'base_url' | 'model' | 'api_key'>
 ): boolean {
   if (!before) return false
   const was = providerEndpoint(before.base_url)
   const now = providerEndpoint(after.base_url)
   if (!was || !now) return false
+  // A different model is a different allowance; carrying spend into it
+  // would refuse work the new model could do.
+  if (providerModelIdentity(before) !== providerModelIdentity(after)) return false
   return was.key === now.key && credentialFingerprint(before.api_key) !== credentialFingerprint(after.api_key)
 }

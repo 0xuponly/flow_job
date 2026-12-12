@@ -350,8 +350,8 @@ function registerIpc(): void {
    * direct call has already thrown (`documents:verify`,
    * `documents:regenerateSection`, `ai:tailor`), while `tailor:quickApply`
    * is nothing but an enqueue. Those rows were then processed as automated
-   * work, so a button press could be parked on a full day's budget for up to
-   * 24h: a real regression, reproduced by the reviewer on a Quick Apply row
+   * work, so a button press could be parked on a full call budget for up to
+   * 4h: a real regression, reproduced by the reviewer on a Quick Apply row
    * that sat `parkedReason: 'provider_cap'` with 0 outbound requests over
    * 6.7 hours while holding `manualQueued: true`.
    *
@@ -593,7 +593,7 @@ function registerIpc(): void {
    * The work is identical either way — the same prompt, the same document —
    * and so is the classification of what happened to it. The only thing
    * `byPress` decides here is whether the request may spend the user's
-   * daily budget, which is worth money: `documents:verify` is the Review
+   * call budget, which is worth money: `documents:verify` is the Review
    * button and `documents:autoVerify` is the job page's mount sweep, and
    * until this was split the sweep reached the button's channel, so "a person
    * is asking" was true of a page open with nobody pressing anything. Five
@@ -649,7 +649,7 @@ function registerIpc(): void {
     // `manual`: an already-queued review is revived and moved to the top of
     // its tier rather than being refused or duplicated. `present` as well:
     // the window is still showing a spinner on this document, so this row
-    // must get an attempt the daily budget cannot refuse.
+    // must get an attempt the call budget cannot refuse.
     enqueue({ type: 'verify', jobId, documentId }, { manual: true, present: true })
     return { queued: true }
   })
@@ -943,7 +943,7 @@ function registerIpc(): void {
     // direct `callAI` anywhere on this path — the handler's whole body is the
     // enqueue and `{ queued: true }` — so the queue is not a fallback here,
     // it IS the delivery mechanism, and a row that can be parked on a spent
-    // daily budget is a button that can say no to the person who pressed it.
+    // call budget is a button that can say no to the person who pressed it.
     // The renderer's optimistic spinner (JobsPage `onQuickApply`) waits on
     // `tailor_generated_at` / `tailor_last_error`, so a parked row is a
     // spinner with no explanation outside the drawer, for up to a day.
@@ -1444,7 +1444,7 @@ function registerIpc(): void {
   // model names, statuses or health internals — see QueuePanel's copy.
   ipcMain.handle('aiQueue:blocked', (): AIQueueBlockedState => aiQueueBlockedState())
 
-  // What the AI providers have ACTUALLY spent in the rolling 24h window,
+  // What the AI providers have ACTUALLY spent in the rolling 4h window,
   // per provider, read from the ledger the cap itself reads.
   //
   // This exists because the number was computed and never shipped: the
