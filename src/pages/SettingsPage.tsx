@@ -11,6 +11,7 @@ import { notify } from '../components/Notifications'
 import { LocationPicker } from '../components/LocationPicker'
 import { parseLocationPicks } from '../utils'
 import { inheritProviderApiKey } from '../apiModels'
+import { EFFORT_LEVELS, EFFORT_TASKS, type EffortTaskId } from '../reasoningEffort'
 import Modal from '../components/Modal'
 import { BOARD_TYPES } from '../boardTypes'
 import { errorText } from '../aiErrorSummary'
@@ -79,7 +80,7 @@ export const ENDPOINT_PRESETS: { name: string; base_url: string }[] = [
   { name: 'LM Studio (local)', base_url: 'http://localhost:1234/v1' }
 ]
 
-type Tab = 'profile' | 'models' | 'boards' | 'companies' | 'scan' | 'autoqueue' | 'data'
+type Tab = 'profile' | 'models' | 'effort' | 'boards' | 'companies' | 'scan' | 'autoqueue' | 'data'
 
 const AUTO_QUEUE_KEYS = [
   'auto_queue_fit',
@@ -395,6 +396,25 @@ export default function SettingsPage() {
     } finally {
       setAutoQueueSaving(false)
     }
+  }
+
+  /**
+   * Write one call site's reasoning-effort default.
+   *
+   * The whole map is written at once (it is one settings key), through the
+   * same one-key merge/rollback path the Auto-queue rows use. An empty
+   * choice deletes the entry rather than storing '': absent is what "no
+   * bound" means to the call sites.
+   */
+  function saveEffortDefault(task: EffortTaskId, level: string) {
+    const next = { ...(settings?.reasoning_effort_defaults ?? {}) }
+    if (level) next[task] = level
+    else delete next[task]
+    void saveAutoQueueValue(
+      'reasoning_effort_defaults',
+      next,
+      'Failed to save the reasoning effort default: '
+    )
   }
 
   // The fields "Add blank model" starts from. Truly empty: a provider entry
@@ -850,6 +870,7 @@ export default function SettingsPage() {
           {([
             { id: 'profile', label: 'My Profile' },
             { id: 'models', label: 'Models' },
+            { id: 'effort', label: 'Effort' },
             { id: 'boards', label: 'Boards' },
             { id: 'companies', label: 'Companies' },
             { id: 'scan', label: 'Scan' },
@@ -1392,6 +1413,41 @@ export default function SettingsPage() {
               })}
             </div>
           </div>
+        </>
+      )}
+
+      {tab === 'effort' && (
+        <>
+          <div className="section-title">Reasoning effort</div>
+          <p style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 12 }}>
+            A default bound per AI call site. "Provider default" leaves the model's own setting (on its Models card) in charge. Reasoning tokens come out of the same budget as the answer, so a bound here is what stops a reasoning model from spending a whole attempt thinking.
+          </p>
+          {EFFORT_TASKS.map((task) => (
+            <div
+              key={task.id}
+              className="card"
+              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16, marginBottom: 8, padding: '10px 16px' }}
+            >
+              <div>
+                <strong style={{ fontSize: 13 }}>{task.label}</strong>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{task.hint}</div>
+              </div>
+              <select
+                aria-label={`Reasoning effort for ${task.label}`}
+                value={settings.reasoning_effort_defaults?.[task.id] ?? ''}
+                onChange={(e) => saveEffortDefault(task.id, e.target.value)}
+                disabled={autoQueueSaving}
+                style={{ minWidth: 160 }}
+              >
+                <option value="">Provider default</option>
+                {EFFORT_LEVELS.map((level) => (
+                  <option key={level} value={level}>
+                    {level[0].toUpperCase() + level.slice(1)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ))}
         </>
       )}
 

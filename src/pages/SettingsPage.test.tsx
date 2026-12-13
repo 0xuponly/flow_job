@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import SettingsPage, { PRESETS } from './SettingsPage'
+import { EFFORT_TASKS, DEFAULT_EFFORT_DEFAULTS } from '../reasoningEffort'
 import { api } from '../api'
 
 const baseSettings = {
@@ -39,7 +40,8 @@ const baseSettings = {
   auto_queue_verify_cv: true,
   auto_queue_verify_cover_letter: true,
   quick_apply_shortcut: null,
-  scraper_proxy: ''
+  scraper_proxy: '',
+  reasoning_effort_defaults: DEFAULT_EFFORT_DEFAULTS
 } as const
 
 vi.mock('../api', () => ({
@@ -505,6 +507,27 @@ describe('SettingsPage per-model reasoning effort', () => {
     expect(vi.mocked(api.saveApiModels).mock.calls[0][0][0]).toMatchObject({
       name: 'Reasoner',
       reasoning_effort: 'low'
+    })
+  })
+})
+
+describe('SettingsPage Effort tab', () => {
+  it('offers one effort row per call site and saves the chosen default', async () => {
+    render(<SettingsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /^Effort$/i }))
+
+    const select = await screen.findByRole('combobox', {
+      name: 'Reasoning effort for CV tailoring'
+    })
+    // The tab is the per-call-site split: every known call site has a row.
+    expect(screen.getAllByRole('combobox')).toHaveLength(EFFORT_TASKS.length)
+
+    vi.mocked(api.updateSettings).mockClear()
+    fireEvent.change(select, { target: { value: 'low' } })
+
+    await waitFor(() => expect(api.updateSettings).toHaveBeenCalled())
+    expect(vi.mocked(api.updateSettings).mock.calls[0][0]).toEqual({
+      reasoning_effort_defaults: { ...DEFAULT_EFFORT_DEFAULTS, cv: 'low' }
     })
   })
 })
