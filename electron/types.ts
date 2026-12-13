@@ -204,6 +204,12 @@ export interface ApiModelConfig {
   // with neither set, ai.ts sends no max_tokens and the provider's own limit
   // applies.
   max_tokens?: number
+  // Optional reasoning-effort bound, sent as `reasoning_effort` to
+  // OpenAI-compatible providers (minimal | low | medium | high | max ...).
+  // Unset leaves the model's own default. Reasoning tokens come out of the
+  // same output budget as the answer, so this is what stops an always-on
+  // reasoning model from spending the whole attempt thinking.
+  reasoning_effort?: string
   // Per-model per-attempt HTTP timeout in ms. Falls back to
   // DEFAULT_CALL_TIMEOUT_MS (45000) in ai.ts. Optional and additive: no
   // settings UI, and a model without it behaves exactly as before.

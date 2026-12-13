@@ -118,6 +118,9 @@ export interface ApiModelConfig {
   api_key: string
   model: string
   enabled?: boolean
+  // Optional reasoning-effort bound sent as `reasoning_effort`; unset means
+  // the provider's own default. Mirrors electron/types.ts.
+  reasoning_effort?: string
   // Per-model per-attempt HTTP timeout in ms; unset means the main-process
   // default (45000). Mirrors electron/types.ts. Not surfaced in the UI.
   timeout_ms?: number

@@ -305,6 +305,22 @@ describe('callAI model pool hygiene', () => {
     expect(body).not.toHaveProperty('max_tokens')
   })
 
+  it('sends a configured reasoning-effort bound', async () => {
+    vi.spyOn(database, 'listApiModels').mockReturnValue([
+      { id: 1, name: 'chat', enabled: true, base_url: 'https://openrouter.ai/api/v1', model: 'm', api_key: 'k', reasoning_effort: 'medium' } as any
+    ])
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      choices: [{ message: { content: 'ok' } }]
+    }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await callAI('sys', 'user')
+    const body = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string)
+    // Reasoning tokens come out of the same budget as the answer; the bound
+    // is what keeps an always-on reasoning model from spending it all.
+    expect(body.reasoning_effort).toBe('medium')
+  })
+
   it('respects FLOW_JOB_MAX_TOKENS env override', async () => {
     process.env.FLOW_JOB_MAX_TOKENS = '1024'
     vi.spyOn(database, 'listApiModels').mockReturnValue([

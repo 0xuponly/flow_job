@@ -1202,7 +1202,10 @@ async function tryModels(
           // Omitted unless the user set a budget: the provider's own limit
           // is the model's, and an app-invented number truncates reasoning
           // models mid-thought.
-          ...(requestMaxTokens === undefined ? {} : { max_tokens: requestMaxTokens })
+          ...(requestMaxTokens === undefined ? {} : { max_tokens: requestMaxTokens }),
+          // Only when configured: an unset bound is the provider's default,
+          // not an app-invented one.
+          ...(model.reasoning_effort ? { reasoning_effort: model.reasoning_effort } : {})
         })
       })
       clearTimeout(timer)
