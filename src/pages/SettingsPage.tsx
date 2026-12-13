@@ -41,13 +41,13 @@ import { reportFailure } from '../notifications/record'
 export const PRESETS: { name: string; desc: string; model: Omit<ApiModelConfig, 'id'> }[] = [
   { name: 'Gemma 4 26B A4B Free', desc: 'via OpenRouter (needs API key)', model: { name: 'Gemma 4 26B A4B', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'google/gemma-4-26b-a4b-it:free' } },
   { name: 'Gemma 4 31B IT Free', desc: 'via OpenRouter (needs API key)', model: { name: 'Gemma 4 31B IT', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'google/gemma-4-31b-it:free' } },
-  { name: 'Nemotron 3 Nano Omni Free', desc: 'via OpenRouter (needs API key)', model: { name: 'Nemotron 3 Nano Omni', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free' } },
-  { name: 'Nemotron 3 Ultra Free', desc: 'via OpenRouter (needs API key)', model: { name: 'Nemotron 3 Ultra', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'nvidia/nemotron-3-ultra-550b-a55b:free' } },
-  { name: 'Nemotron 3.5 Lightning Free', desc: 'via OpenRouter (needs API key)', model: { name: 'Nemotron 3.5 Lightning', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'nvidia/nemotron-3.5-lightning:free' } },
-  { name: 'Nemotron 3.5 Super VL Free', desc: 'via OpenRouter (needs API key)', model: { name: 'Nemotron 3.5 Super VL', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'nvidia/nemotron-3.5-super-vl:free' } },
-  { name: 'LFM3 1.7B Free', desc: 'via OpenRouter (needs API key)', model: { name: 'LFM3 1.7B', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'liquid/lfm-3-1.7b:free' } },
+  { name: 'Nemotron 3 Nano Omni Free', desc: 'via OpenRouter (needs API key)', model: { name: 'Nemotron 3 Nano Omni', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free', reasoning_effort: 'medium' } },
+  { name: 'Nemotron 3 Ultra Free', desc: 'via OpenRouter (needs API key)', model: { name: 'Nemotron 3 Ultra', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'nvidia/nemotron-3-ultra-550b-a55b:free', reasoning_effort: 'medium' } },
+  { name: 'Nemotron 3.5 Lightning Free', desc: 'via OpenRouter (needs API key)', model: { name: 'Nemotron 3.5 Lightning', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'nvidia/nemotron-3.5-lightning:free', reasoning_effort: 'medium' } },
+  { name: 'Nemotron 3.5 Super VL Free', desc: 'via OpenRouter (needs API key)', model: { name: 'Nemotron 3.5 Super VL', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'nvidia/nemotron-3.5-super-vl:free', reasoning_effort: 'medium' } },
+  { name: 'LFM3 1.7B Free', desc: 'via OpenRouter (needs API key)', model: { name: 'LFM3 1.7B', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'liquid/lfm-3-1.7b:free', reasoning_effort: 'medium' } },
   { name: 'Particle-1 Free', desc: 'via OpenRouter (needs API key)', model: { name: 'Particle-1', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'particle-ai/particle-1:free' } },
-  { name: 'Flint 1.1 Free', desc: 'via OpenRouter (needs API key)', model: { name: 'Flint 1.1', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'recursive/flint-v1.1:free' } }
+  { name: 'Flint 1.1 Free', desc: 'via OpenRouter (needs API key)', model: { name: 'Flint 1.1', base_url: 'https://openrouter.ai/api/v1', api_key: '', model: 'recursive/flint-v1.1:free', reasoning_effort: 'medium' } }
 ]
 
 /**
@@ -1318,6 +1318,22 @@ export default function SettingsPage() {
                     onChange={(e) => updateModel(i, 'api_key', e.target.value)}
                     placeholder={i === 0 ? 'sk-... (free at platform.deepseek.com)' : 'sk-... (optional)'}
                   />
+                </div>
+                <div className="form-group">
+                  <label>Reasoning effort</label>
+                  <select
+                    aria-label="Reasoning effort"
+                    value={model.reasoning_effort ?? ''}
+                    onChange={(e) => updateModel(i, 'reasoning_effort', e.target.value)}
+                    title="Bound how much a reasoning model may think before answering. Provider default when unset."
+                  >
+                    <option value="">Provider default</option>
+                    <option value="minimal">Minimal</option>
+                    <option value="low">Low</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High</option>
+                    <option value="max">Max</option>
+                  </select>
                 </div>
               </div>
             </div>

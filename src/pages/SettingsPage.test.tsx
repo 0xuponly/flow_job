@@ -486,6 +486,29 @@ describe('SettingsPage add-model provider menu', () => {
   })
 })
 
+describe('SettingsPage per-model reasoning effort', () => {
+  it('saves the chosen bound with the model', async () => {
+    vi.mocked(api.listApiModels).mockResolvedValue([
+      { id: '1', name: 'Reasoner', base_url: 'https://openrouter.ai/api/v1', api_key: 'k', model: 'r:free' }
+    ])
+    render(<SettingsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /Models/i }))
+    await screen.findByText(/Presets — click to add/i)
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Reasoning effort' }), {
+      target: { value: 'low' }
+    })
+    vi.mocked(api.saveApiModels).mockClear()
+    fireEvent.click(screen.getByRole('button', { name: /Save settings/i }))
+
+    await waitFor(() => expect(api.saveApiModels).toHaveBeenCalled())
+    expect(vi.mocked(api.saveApiModels).mock.calls[0][0][0]).toMatchObject({
+      name: 'Reasoner',
+      reasoning_effort: 'low'
+    })
+  })
+})
+
 describe('SettingsPage Auto-queue tab', () => {
   // The tab's job is to show what is persisted and write back what the
   // user changes. Two failure modes matter and both are invisible to a
