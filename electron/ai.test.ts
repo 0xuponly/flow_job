@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { EFFORT_TASKS, DEFAULT_EFFORT_DEFAULTS } from '../src/reasoningEffort'
 
 // The provider spend ledger, in memory. It normally lives in the encrypted
 // store, which this file deliberately does not load (see below), so the
@@ -55,7 +56,7 @@ vi.mock('./database', () => ({
 
 import * as database from './database'
 import type { ApiModelConfig } from './types'
-import { callAI, withAiOperation, EXTRACTION_SYSTEM_PROMPT, extractJobKeywordsV3, KeywordExtractionError, RateLimitError, resetModelHealth, resetModelHealthByIds, resetProviderSpend, scoreJobFit } from './ai'
+import { callAI, withAiOperation, withEffort, EXTRACTION_SYSTEM_PROMPT, extractJobKeywordsV3, KeywordExtractionError, RateLimitError, resetModelHealth, resetModelHealthByIds, resetProviderSpend, scoreJobFit } from './ai'
 
 beforeEach(() => {
   resetModelHealth()
@@ -413,6 +414,109 @@ describe('callAI response shapes', () => {
 
     const result = await callAI('sys', 'user')
     expect(result.content).toBe('ab')
+  })
+})
+
+describe('per-call-site reasoning effort defaults', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
+    resetModelHealth()
+    delete process.env.FLOW_JOB_MAX_TOKENS
+  })
+
+  function oneModel() {
+    vi.spyOn(database, 'listApiModels').mockReturnValue([
+      { id: 1, name: 'm', enabled: true, base_url: 'https://openrouter.ai/api/v1', model: 'm', api_key: 'k' } as any
+    ])
+  }
+
+  function okFetch() {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      choices: [{ message: { content: 'ok' } }]
+    }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    return fetchMock
+  }
+
+  it('applies the Settings > Effort default for the call site', async () => {
+    vi.spyOn(database, 'getSettings').mockReturnValue({
+      provider_call_cap: 50,
+      user_name: 'U',
+      reasoning_effort_defaults: { follow_up: 'low' }
+    } as any)
+    oneModel()
+    const fetchMock = okFetch()
+
+    const { generateFollowUpMessage } = await import('./ai')
+    expect(await generateFollowUpMessage('Acme', 'Engineer', 3)).toBe('ok')
+    const body = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string)
+    expect(body.reasoning_effort).toBe('low')
+  })
+
+  it('lets an explicit call-site override win over the default', async () => {
+    vi.spyOn(database, 'getSettings').mockReturnValue({
+      provider_call_cap: 50,
+      user_name: 'U',
+      reasoning_effort_defaults: { follow_up: 'low' }
+    } as any)
+    oneModel()
+    const fetchMock = okFetch()
+
+    const { generateFollowUpMessage } = await import('./ai')
+    await generateFollowUpMessage('Acme', 'Engineer', 3, { reasoningEffort: 'high' })
+    const body = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string)
+    expect(body.reasoning_effort).toBe('high')
+  })
+
+  it('sends nothing when neither the call site nor the model sets a bound', async () => {
+    vi.spyOn(database, 'getSettings').mockReturnValue({
+      provider_call_cap: 50,
+      user_name: 'U',
+      reasoning_effort_defaults: {}
+    } as any)
+    oneModel()
+    const fetchMock = okFetch()
+
+    const { generateFollowUpMessage } = await import('./ai')
+    await generateFollowUpMessage('Acme', 'Engineer', 3)
+    const body = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string)
+    expect(body).not.toHaveProperty('reasoning_effort')
+  })
+
+  it('ships a default for every call site', () => {
+    for (const task of EFFORT_TASKS) {
+      expect(DEFAULT_EFFORT_DEFAULTS[task.id], task.id).toBeDefined()
+    }
+  })
+
+  it.each(EFFORT_TASKS.map((t) => [t.label, t.id] as const))(
+    'resolves the Settings > Effort default for %s',
+    (_label, task) => {
+      vi.spyOn(database, 'getSettings').mockReturnValue({
+        provider_call_cap: 50,
+        user_name: 'U',
+        reasoning_effort_defaults: { ...DEFAULT_EFFORT_DEFAULTS, [task]: 'medium' }
+      } as any)
+      expect(withEffort(undefined, task).reasoningEffort).toBe('medium')
+    }
+  )
+
+  it('applies the keyword-extraction default through the real extraction call', async () => {
+    vi.spyOn(database, 'getSettings').mockReturnValue({
+      provider_call_cap: 50,
+      user_name: 'U',
+      reasoning_effort_defaults: { extract_keywords: 'low' }
+    } as any)
+    oneModel()
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      choices: [{ message: { content: '{"keywords":[]}' } }]
+    }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const { extractJobKeywordsLLM } = await import('./ai')
+    await extractJobKeywordsLLM('JD text')
+    const body = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string)
+    expect(body.reasoning_effort).toBe('low')
   })
 })
 

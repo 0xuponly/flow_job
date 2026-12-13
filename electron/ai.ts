@@ -25,6 +25,7 @@ import { scoreCompatibilityStructured, extractEducationLevel, extractYearsExperi
 import { runDocumentRuleChecks } from '../src/documentRules'
 import { extractJobKeywordsStructured, extractJobKeywords, mergeKeywordResults } from '../src/keywordExtractor'
 import { loadKeywordAllowlists } from '../src/keywordAllowlists'
+import type { EffortTaskId } from '../src/reasoningEffort'
 import { fingerprintKey, hostOf, redactBody } from './aiDebug'
 import { looksLikeProviderNotice, describeProviderNotice } from './providerNotice'
 import { PROVIDERS_COOLING_DOWN_MESSAGE } from './cooldownBlock'
@@ -61,6 +62,12 @@ export class RateLimitError extends Error {
  */
 export interface AiCallOptions {
   manual?: boolean
+  /**
+   * Reasoning-effort bound for THIS call, overriding the model card's own
+   * `reasoning_effort`. Settings > Effort supplies it per call site; unset
+   * falls back to the model, then the provider default.
+   */
+  reasoningEffort?: string
 }
 
 /**
@@ -1079,6 +1086,7 @@ async function tryModels(
   externalSignal?: AbortSignal,
   validateResponse?: (content: string) => boolean,
   excludeModelIds?: ReadonlySet<string>,
+  reasoningEffort?: string,
   manual = false
 ): Promise<CallAIResult> {
   let content: string | null = null
@@ -1112,6 +1120,8 @@ async function tryModels(
     // different ones.
     const attemptTimeoutMs = getCallTimeoutMs(model, timeoutMs)
     const requestMaxTokens = getMaxTokens(model)
+    // The call site's bound wins over the model card's; both are optional.
+    const requestEffort = reasoningEffort ?? model.reasoning_effort
 
     // Opt-in per-request trace. Set FLOW_JOB_DEBUG_AI=1 in the shell before
     // launching the app to enable; the cost when disabled is one string
@@ -1205,7 +1215,7 @@ async function tryModels(
           ...(requestMaxTokens === undefined ? {} : { max_tokens: requestMaxTokens }),
           // Only when configured: an unset bound is the provider's default,
           // not an app-invented one.
-          ...(model.reasoning_effort ? { reasoning_effort: model.reasoning_effort } : {})
+          ...(requestEffort ? { reasoning_effort: requestEffort } : {})
         })
       })
       clearTimeout(timer)
@@ -1541,6 +1551,25 @@ function openCodeGoSession(baseUrl: string): string | null {
   return segments.includes('go') ? `ses_${randomUUID().replace(/-/g, '')}` : null
 }
 
+/**
+ * The reasoning-effort bound for one call site: an explicit override from
+ * the caller wins, then the default the user set on Settings > Effort.
+ *
+ * Read per call rather than cached, because the user may change a default
+ * while the app is running and the next call should already honour it.
+ *
+ * Exported so the resolution can be tested for every task without driving
+ * six heavyweight pipelines; the call sites themselves are covered by the
+ * integration tests beside it.
+ */
+export function withEffort(opts: AiCallOptions | undefined, task: EffortTaskId): AiCallOptions {
+  const configured = getSettings().reasoning_effort_defaults?.[task]
+  return {
+    ...opts,
+    reasoningEffort: opts?.reasoningEffort ?? (configured || undefined)
+  }
+}
+
 export async function callAI(
   systemPrompt: string,
   userPrompt: string,
@@ -1639,7 +1668,7 @@ export async function callAI(
   // call for the rest of the session. Coalescing is unaffected — that
   // returns the already-in-flight promise above and never enters here.
   const promise = serializeRequest(() =>
-    tryModels(models, systemPrompt, userPrompt, temperature, timeoutMs, externalSignal, validateResponse, excludeModelIds, manual)
+    tryModels(models, systemPrompt, userPrompt, temperature, timeoutMs, externalSignal, validateResponse, excludeModelIds, opts?.reasoningEffort, manual)
   )
   inFlightRequests.set(key, promise)
   promise.then(
@@ -1720,7 +1749,7 @@ export async function extractJobKeywordsLLM(
 
   let result: Awaited<ReturnType<typeof callAI>>
   try {
-    result = await callAI(EXTRACTION_SYSTEM_PROMPT, userPrompt, 0.3, DEFAULT_CALL_TIMEOUT_MS, signal, undefined, undefined, opts)
+    result = await callAI(EXTRACTION_SYSTEM_PROMPT, userPrompt, 0.3, DEFAULT_CALL_TIMEOUT_MS, signal, undefined, undefined, withEffort(opts, 'extract_keywords'))
   } catch (err) {
     throw new KeywordExtractionError(
       `callAI failed: ${err instanceof Error ? err.message : String(err)}`
@@ -1909,7 +1938,7 @@ ${request.document_type === 'cover_letter' ? 'Write a tailored cover letter.' : 
   // handler did not, for as long as this comment implied it did.
   const validator = request.document_type === 'cv' ? looksLikeHarvardCv : undefined
   try {
-    const result = await callAI(systemPrompt, userPrompt, 0.7, DEFAULT_CALL_TIMEOUT_MS, undefined, validator, undefined, opts)
+    const result = await callAI(systemPrompt, userPrompt, 0.7, DEFAULT_CALL_TIMEOUT_MS, undefined, validator, undefined, withEffort(opts, request.document_type === 'cv' ? 'cv' : 'cover_letter'))
     content = result.content!
     modelUsed = result.modelUsed
   } catch (err) {
@@ -2013,7 +2042,7 @@ export async function generateFollowUpMessage(
 
   let content: string | null = null
   try {
-    const result = await callAI(systemPrompt, userPrompt, 0.7, DEFAULT_CALL_TIMEOUT_MS, undefined, undefined, undefined, opts)
+    const result = await callAI(systemPrompt, userPrompt, 0.7, DEFAULT_CALL_TIMEOUT_MS, undefined, undefined, undefined, withEffort(opts, 'follow_up'))
     content = result.content
   } catch {
     // No enabled models, or all failed — fall through to the plain-text fallback.
@@ -2168,8 +2197,7 @@ Evaluate how well this document is tailored for this specific job.`
     try {
       aiResult = await callAI(
         systemPrompt, userPrompt, 0.3, DEFAULT_CALL_TIMEOUT_MS, undefined,
-        undefined, exclude, opts
-      )
+        undefined, exclude, withEffort(opts, 'verify'))
     } catch (err) {
       // Rate-limit / no-config / network: surface as skip immediately.
       // The retry budget is for parse failures, not transport
@@ -2349,7 +2377,7 @@ ${sectionContent}
 ${extraContext && extraContext.trim() ? `\nAdditional context from the user (follow these instructions when rewriting):\n${extraContext.trim()}\n` : ''}
 Rewrite only this section's body.`
 
-  const result = await callAI(systemPrompt, userPrompt, 0.7, DEFAULT_CALL_TIMEOUT_MS, undefined, undefined, undefined, opts)
+  const result = await callAI(systemPrompt, userPrompt, 0.7, DEFAULT_CALL_TIMEOUT_MS, undefined, undefined, undefined, withEffort(opts, 'regenerate_section'))
   const newBody = result.content!
 
   const resultLines = [...doc.content.split('\n')]
@@ -2492,8 +2520,7 @@ Return the JSON object now.`
     try {
       result = await callAI(
         systemPrompt, userPrompt, 0.2, DEFAULT_CALL_TIMEOUT_MS, signal,
-        undefined, exclude, opts
-      )
+        undefined, exclude, withEffort(opts, 'fit_score'))
     } catch (err) {
       // Two refusals get out, and neither is a verdict that could have been
       // produced: nothing was requested, so there is nothing to fall back

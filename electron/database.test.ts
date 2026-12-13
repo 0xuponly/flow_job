@@ -31,6 +31,7 @@ import { existsSync, unlinkSync, mkdirSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { createJob, updateJob, getJob, listJobs, reloadStore, flushStore, getSettings, updateSettings, resetSettings, addAIQueueItem, updateAIQueueItem, getAIQueue, clearAIQueue, dedupeAIQueueItems, createDocument, deleteDocument, listJobDocuments, bumpDocumentAutoRegenAttempts, getDocumentAutoRegenAttempts, recomputeJobStatusFromDocs } from './database'
 import { DEFAULT_SCAN_MIN_MATCH } from './jobSearch'
+import { DEFAULT_EFFORT_DEFAULTS } from '../src/reasoningEffort'
 import type { CreateJobInput } from './types'
 
 const baseInput: CreateJobInput = {
@@ -570,5 +571,31 @@ describe('scan_min_match default (the scan match floor)', () => {
   it('restores the default on reset', () => {
     updateSettings({ scan_min_match: 0.9 })
     expect(resetSettings().scan_min_match).toBe(0.25)
+  })
+})
+
+describe('reasoning effort defaults (Settings > Effort)', () => {
+  it('ships the per-call-site defaults for a store that never had the key', () => {
+    expect(getSettings().reasoning_effort_defaults).toEqual(DEFAULT_EFFORT_DEFAULTS)
+  })
+
+  // With the coalescing delay at 0 the write runs on the promise chain, so a
+  // macrotask yield is what a real process boundary gives us for free.
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+  it('keeps an explicitly empty map instead of re-defaulting it', async () => {
+    // "No bounds" is a choice, not a missing value: once the user has said
+    // it, a reload must not quietly put the shipped defaults back.
+    updateSettings({ reasoning_effort_defaults: {} })
+    await flush()
+    reloadStore()
+    expect(getSettings().reasoning_effort_defaults).toEqual({})
+  })
+
+  it('drops levels no provider knows rather than forwarding them', async () => {
+    updateSettings({ reasoning_effort_defaults: { cv: 'ultra', verify: 'medium' } as never })
+    await flush()
+    reloadStore()
+    expect(getSettings().reasoning_effort_defaults).toEqual({ verify: 'medium' })
   })
 })

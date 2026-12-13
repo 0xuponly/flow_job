@@ -187,6 +187,9 @@ export interface Settings {
    * `Settings` type for why the number is 50.
    */
   provider_call_cap: number
+  // Per-call-site reasoning-effort defaults (Settings > Effort), keyed by
+  // EffortTaskId. Mirrors electron/types.ts.
+  reasoning_effort_defaults: Record<string, string>
   // Optional proxy URL for the browser scraper. Format: "http://user:pass@host:port"
   // or "socks5://host:port". When empty, no proxy is used.
   scraper_proxy: string

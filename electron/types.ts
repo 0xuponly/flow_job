@@ -382,6 +382,17 @@ export interface Settings {
    * [1, 5000] on load; anything unreadable normalises back to 50.
    */
   provider_call_cap: number
+  /**
+   * Per-call-site reasoning-effort defaults, set on Settings > Effort.
+   *
+   * Keys are `EffortTaskId` values from src/reasoningEffort.ts; a missing key
+   * means no bound (the model's own `reasoning_effort`, then the provider
+   * default). The AI call sites read this and pass it down as
+   * `AiCallOptions.reasoningEffort`; an explicit override from a caller still
+   * wins. Values are validated against `EFFORT_LEVELS` on load, so a hand-
+   * edited store cannot send a level no provider knows.
+   */
+  reasoning_effort_defaults: Record<string, string>
 }
 
 /**

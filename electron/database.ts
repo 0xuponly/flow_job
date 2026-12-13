@@ -12,6 +12,7 @@ import { DEFAULT_DISABLED_BOARDS, DEFAULT_DISABLED_BOARDS_V1, DEFAULT_DISABLED_B
 import { providerKey, providerKeyMoved } from './providerKey'
 import { isCooldownBlockedMessage } from './cooldownBlock'
 import { createWriteCoalescer, type WriteCoalescer } from './writeCoalescer'
+import { isEffortLevel, DEFAULT_EFFORT_DEFAULTS } from '../src/reasoningEffort'
 import type {
   ApiModelConfig,
   AIQueueItem,
@@ -219,7 +220,9 @@ function defaultStore(): Store {
       // Automated provider calls per credential per rolling 24h. Manual
       // actions bypass it (and still count) — see the setting's doc comment
       // in types.ts and `recordProviderCall` below.
-      provider_call_cap: DEFAULT_PROVIDER_CALL_CAP
+      provider_call_cap: DEFAULT_PROVIDER_CALL_CAP,
+      // Per-call-site reasoning-effort defaults (Settings > Effort).
+      reasoning_effort_defaults: { ...DEFAULT_EFFORT_DEFAULTS }
     },
     api_models: [],
     nextId: 1,
@@ -492,6 +495,22 @@ export function loadStore(): Store {
         MAX_PROVIDER_CALL_CAP,
         Math.max(MIN_PROVIDER_CALL_CAP, Math.round(store.settings.provider_call_cap))
       )
+    }
+    // Per-call-site reasoning-effort defaults. A store written before the key
+    // existed gets the shipped defaults; an explicitly empty map is the
+    // user's own "no bounds" choice and is kept. A value the shared level
+    // list does not know is dropped rather than forwarded to a provider.
+    if (store.settings.reasoning_effort_defaults === undefined) {
+      store.settings.reasoning_effort_defaults = { ...DEFAULT_EFFORT_DEFAULTS }
+    } else {
+      const effortDefaults = store.settings.reasoning_effort_defaults
+      const cleanEffortDefaults: Record<string, string> = {}
+      if (effortDefaults && typeof effortDefaults === 'object' && !Array.isArray(effortDefaults)) {
+        for (const [task, level] of Object.entries(effortDefaults)) {
+          if (isEffortLevel(level)) cleanEffortDefaults[task] = level
+        }
+      }
+      store.settings.reasoning_effort_defaults = cleanEffortDefaults
     }
     // `auto_tailor_on_scan` and `auto_tailor_min_fit` are RETIRED (the Scan
     // tab's "Auto-Queue" section and its scan-time producer are gone) and
