@@ -30,6 +30,11 @@ import { fingerprintKey, hostOf, redactBody } from './aiDebug'
 import { looksLikeProviderNotice, describeProviderNotice } from './providerNotice'
 import { PROVIDERS_COOLING_DOWN_MESSAGE } from './cooldownBlock'
 import { createRequestGate, MAX_IN_FLIGHT_PER_BUCKET } from './requestGate'
+import {
+  createAiOperationPool,
+  resolveAiOperationConcurrency,
+  type AiPriority
+} from './aiOperationPool'
 
 export class KeywordExtractionError extends Error {
   constructor(message: string) {
@@ -1552,7 +1557,8 @@ async function tryModels(
  * process-wide one.
  */
 /**
- * One AI *operation* at a time — a whole unit of work, not one request.
+ * One AI *operation* at a time by default — a whole unit of work, not one
+ * request.
  *
  * A request-level gate alone was not enough. An operation that makes
  * several requests (tailoring a CV and a cover letter, or a retry loop)
@@ -1569,19 +1575,44 @@ async function tryModels(
  * wrapped (a scan's keyword extraction, say) still get request-level
  * gating from `requestGate`.
  *
- * Same chaining shape as the request gate's FIFO admission, and for the
- * same reason: it is FIFO, and it releases on rejection so one failed
- * operation cannot wedge every later one for the life of the process.
+ * The pool admits up to `capacity` operations at once (default 1, so the
+ * behaviour above is unchanged unless `FLOW_JOB_AI_CONCURRENCY` says
+ * otherwise). Each class has its own queue: a `user` operation that is
+ * waiting is admitted before any queued `background` work, so a press in
+ * the UI is not stuck behind a backlog the app started on its own. Within
+ * a class, admission is FIFO. The slot is released on rejection too, so
+ * one failed operation cannot wedge every later one for the life of the
+ * process.
  */
-let operationChain: Promise<unknown> = Promise.resolve()
+let operationPoolCapacity = resolveAiOperationConcurrency()
+let operationPool = createAiOperationPool(operationPoolCapacity)
 
-export function withAiOperation<T>(fn: () => Promise<T>): Promise<T> {
-  const run = operationChain.then(fn, fn)
-  operationChain = run.then(
-    () => undefined,
-    () => undefined
-  )
+export function withAiOperation<T>(
+  fn: () => Promise<T>,
+  priority: AiPriority = 'background'
+): Promise<T> {
+  const run = operationPool.run(priority, fn)
+  if (process.env.FLOW_JOB_DEBUG_AI === '1') {
+    const logStats = (): void => {
+      log.ai.info(
+        `[ai] pool active=${operationPool.active()} waiting-user=${operationPool.waiting('user')} waiting-bg=${operationPool.waiting('background')}`
+      )
+    }
+    logStats()
+    void run.then(logStats, logStats)
+  }
   return run
+}
+
+export function aiOperationSlots(): { active: number; capacity: number } {
+  return { active: operationPool.active(), capacity: operationPoolCapacity }
+}
+
+// Test-only: lets suites exercise capacity > 1 without restarting the
+// process with FLOW_JOB_AI_CONCURRENCY set. Production reads the env once.
+export function setAiOperationConcurrencyForTests(capacity: number): void {
+  operationPoolCapacity = capacity
+  operationPool = createAiOperationPool(capacity)
 }
 
 /**

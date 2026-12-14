@@ -56,7 +56,7 @@ vi.mock('./database', () => ({
 
 import * as database from './database'
 import type { ApiModelConfig } from './types'
-import { callAI, withAiOperation, withEffort, EXTRACTION_SYSTEM_PROMPT, extractJobKeywordsV3, KeywordExtractionError, RateLimitError, resetModelHealth, resetModelHealthByIds, resetProviderSpend, scoreJobFit } from './ai'
+import { callAI, withAiOperation, setAiOperationConcurrencyForTests, withEffort, EXTRACTION_SYSTEM_PROMPT, extractJobKeywordsV3, KeywordExtractionError, RateLimitError, resetModelHealth, resetModelHealthByIds, resetProviderSpend, scoreJobFit } from './ai'
 
 beforeEach(() => {
   resetModelHealth()
@@ -2676,5 +2676,66 @@ describe('concurrent-request health and coalescing', () => {
     ])
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(efforts.sort()).toEqual(['high', 'low'])
+  })
+})
+
+describe('AI operation pool integration', () => {
+  afterEach(() => {
+    setAiOperationConcurrencyForTests(1)
+  })
+
+  it('runs up to the configured concurrency', async () => {
+    setAiOperationConcurrencyForTests(2)
+    const started: number[] = []
+    let releaseFirst!: () => void
+    let releaseSecond!: () => void
+    const hold = new Promise<void>((r) => {
+      releaseFirst = r
+    })
+    // The second operation must still be in flight for the capacity limit to
+    // be observable: an operation that returns immediately releases its slot,
+    // so a third one is legitimately admitted and `started` would be [1,2,3].
+    const holdSecond = new Promise<void>((r) => {
+      releaseSecond = r
+    })
+    const p1 = withAiOperation(async () => {
+      started.push(1)
+      await hold
+    })
+    const p2 = withAiOperation(async () => {
+      started.push(2)
+      await holdSecond
+    })
+    const p3 = withAiOperation(async () => {
+      started.push(3)
+    })
+    await Promise.resolve()
+    expect(started).toEqual([1, 2])
+    releaseFirst()
+    releaseSecond()
+    await Promise.all([p1, p2, p3])
+    expect(started).toEqual([1, 2, 3])
+  })
+
+  it('admits a waiting user operation before background work', async () => {
+    setAiOperationConcurrencyForTests(1)
+    const order: string[] = []
+    let releaseHolder!: () => void
+    const hold = new Promise<void>((r) => {
+      releaseHolder = r
+    })
+    const holder = withAiOperation(async () => {
+      order.push('holder')
+      await hold
+    }, 'background')
+    const bg = withAiOperation(async () => {
+      order.push('bg')
+    }, 'background')
+    const user = withAiOperation(async () => {
+      order.push('user')
+    }, 'user')
+    releaseHolder()
+    await Promise.all([holder, bg, user])
+    expect(order).toEqual(['holder', 'user', 'bg'])
   })
 })

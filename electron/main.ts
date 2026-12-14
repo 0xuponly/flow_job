@@ -309,7 +309,7 @@ async function tailorAndSanitize(
   request: TailorRequest,
   opts: AiCallOptions
 ): Promise<TailorResult> {
-  const result = await withAiOperation(() => tailorDocument(request, opts))
+  const result = await withAiOperation(() => tailorDocument(request, opts), opts.manual ? 'user' : 'background')
   const docType: 'cv' | 'cover_letter' =
     request.document_type === 'cv' ? 'cv' : 'cover_letter'
   const sanitized = sanitizeDocument(
@@ -493,7 +493,7 @@ function registerIpc(): void {
     // entry points that the per-provider spend cap (ai.ts) does NOT stop —
     // the cap exists to bound what the app spends on its own, and a person
     // asking for one score is not the app spending on its own.
-    const updated = await withAiOperation(() => scoreOneJobInBackground(id, undefined, MANUAL))
+    const updated = await withAiOperation(() => scoreOneJobInBackground(id, undefined, MANUAL), 'user')
     if (!updated) {
       throw new Error(`Job ${id} not found`)
     }
@@ -629,8 +629,9 @@ function registerIpc(): void {
     byPress: boolean
   ): Promise<VerificationResult | { throttled: true }> {
     try {
-      const result = await withAiOperation(() =>
-        verifyDocumentContent(jobId, documentId, docType, byPress ? MANUAL : AUTOMATED)
+      const result = await withAiOperation(
+        () => verifyDocumentContent(jobId, documentId, docType, byPress ? MANUAL : AUTOMATED),
+        byPress ? 'user' : 'background'
       )
       db.recomputeJobStatusFromDocs(jobId)
       return result
@@ -686,7 +687,10 @@ function registerIpc(): void {
   ipcMain.handle('documents:regenerateSection', async (_e, documentId: number, sectionName: string, jobId: number, extraContext?: string) => {
     try {
       // `manual`: the user pressed Regenerate — see `MANUAL` above.
-      return await withAiOperation(() => regenerateSection(documentId, sectionName, jobId, extraContext, undefined, MANUAL))
+      return await withAiOperation(
+        () => regenerateSection(documentId, sectionName, jobId, extraContext, undefined, MANUAL),
+        'user'
+      )
     } catch (err) {
       // ProviderCooldownError included, deliberately — see the note above
       // documents:verify. Nothing was spent, so this is a deferral of the
