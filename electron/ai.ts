@@ -29,6 +29,7 @@ import type { EffortTaskId } from '../src/reasoningEffort'
 import { fingerprintKey, hostOf, redactBody } from './aiDebug'
 import { looksLikeProviderNotice, describeProviderNotice } from './providerNotice'
 import { PROVIDERS_COOLING_DOWN_MESSAGE } from './cooldownBlock'
+import { createRequestGate, MAX_IN_FLIGHT_PER_BUCKET } from './requestGate'
 
 export class KeywordExtractionError extends Error {
   constructor(message: string) {
@@ -1077,6 +1078,14 @@ function coalesceKey(systemPrompt: string, userPrompt: string, temperature: numb
 
 const inFlightRequests = new Map<string, Promise<CallAIResult>>()
 
+// The per-provider request gate. Every outbound HTTP request takes a slot
+// in its provider's bucket before it is issued, and a bucket admits at
+// most MAX_IN_FLIGHT_PER_BUCKET requests at a time. Requests to DIFFERENT
+// providers no longer wait on each other, which is the whole point: the
+// old app-wide chain serialised a request to a fast, idle provider behind
+// a 45s request to a slow, rate-limited one.
+const requestGate = createRequestGate(MAX_IN_FLIGHT_PER_BUCKET)
+
 async function tryModels(
   models: ApiModelConfig[],
   systemPrompt: string,
@@ -1157,69 +1166,81 @@ async function tryModels(
     // capped provider with a funded one keeps working on the funded one.
     // -----------------------------------------------------------------
     const provider = providerKey(model)
-    if (!manual) {
-      // One clock reading for both the refusal and the sentence about it, so
-      // the time this message names is judged against the same `now` that
-      // computed it rather than a later one that can disagree.
-      const capNow = Date.now()
-      const over = providerOverCap(provider, capNow)
-      if (over) {
-        noteProviderCap(over)
-        capRefusals.push(over)
-        capErrorIndexes.add(errors.length)
-        errors.push(`${model.name}: ${describeProviderCap(over, capNow)}`)
-        // No cooldown is written to modelHealth here on purpose. That map is
-        // shared with manual work — it is what `availableModels()` filters
-        // on — so cooling a model down for a reason that applies only to
-        // AUTOMATED spend would make the user's own Generate quietly defer
-        // to a queue row instead of running. The budget is its own cooldown:
-        // it is checked here and again at the top of callAI, and it survives
-        // a restart because it is the persisted ledger rather than anything
-        // held in memory.
+    try {
+      const attemptStart = await requestGate.run(
+        provider,
+        async (): Promise<
+          { kind: 'skip' } | { kind: 'cap' } | { kind: 'response'; response: Response }
+        > => {
+          // Re-checked AFTER the gate wait: another request in this bucket
+          // may have recorded a 429/5xx while this one was queued. Skipping
+          // here costs no request and no ledger count.
+          if (!isModelAvailable(model)) return { kind: 'skip' }
+          if (!manual) {
+            const capNow = Date.now()
+            const over = providerOverCap(provider, capNow)
+            if (over) {
+              noteProviderCap(over)
+              capRefusals.push(over)
+              capErrorIndexes.add(errors.length)
+              errors.push(`${model.name}: ${describeProviderCap(over, capNow)}`)
+              return { kind: 'cap' }
+            }
+          }
+          countProviderCall(provider, manual)
+          if (process.env.FLOW_JOB_DEBUG_AI === '1') {
+            log.ai.info(
+              `[ai] request-gate bucket=${provider} inFlight=${requestGate.inFlight(provider)} limit=${MAX_IN_FLIGHT_PER_BUCKET}`
+            )
+          }
+          const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+          if (model.api_key) headers['Authorization'] = `Bearer ${model.api_key}`
+          const goSession = openCodeGoSession(model.base_url)
+          if (goSession) headers['x-opencode-session'] = goSession
+          const abort = new AbortController()
+          const timer = setTimeout(() => abort.abort(), attemptTimeoutMs)
+          // Honor an external abort (e.g. scan cancel) so the in-flight
+          // HTTP request tears down immediately rather than waiting the
+          // full per-attempt timeout (45s by default).
+          const onExternalAbort = () => abort.abort()
+          if (externalSignal) {
+            if (externalSignal.aborted) abort.abort()
+            else externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+          }
+          try {
+            const res = await fetch(`${model.base_url}/chat/completions`, {
+              method: 'POST',
+              headers,
+              signal: abort.signal,
+              body: JSON.stringify({
+                model: model.model,
+                messages: [
+                  { role: 'system', content: systemPrompt },
+                  { role: 'user', content: userPrompt }
+                ],
+                temperature,
+                // Omitted unless the user set a budget: the provider's own limit
+                // is the model's, and an app-invented number truncates reasoning
+                // models mid-thought.
+                ...(requestMaxTokens === undefined ? {} : { max_tokens: requestMaxTokens }),
+                // Only when configured: an unset bound is the provider's default,
+                // not an app-invented one.
+                ...(requestEffort ? { reasoning_effort: requestEffort } : {})
+              })
+            })
+            return { kind: 'response', response: res }
+          } finally {
+            clearTimeout(timer)
+            if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort)
+          }
+        }
+      )
+      if (attemptStart.kind === 'skip') {
+        errors.push(`${model.name}: cooling down (skipped before request)`)
         continue
       }
-    }
-    countProviderCall(provider, manual)
-
-    try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-      if (model.api_key) headers['Authorization'] = `Bearer ${model.api_key}`
-      const goSession = openCodeGoSession(model.base_url)
-      if (goSession) headers['x-opencode-session'] = goSession
-      const abort = new AbortController()
-      const timer = setTimeout(() => abort.abort(), attemptTimeoutMs)
-      // Honor an external abort (e.g. scan cancel) so the in-flight
-      // HTTP request tears down immediately rather than waiting the
-      // full per-attempt timeout (45s by default). Without this,
-      // canceling a scan leaves LLM requests running server-side until
-      // the timeout.
-      const onExternalAbort = () => abort.abort()
-      if (externalSignal) {
-        if (externalSignal.aborted) abort.abort()
-        else externalSignal.addEventListener('abort', onExternalAbort, { once: true })
-      }
-      const response = await fetch(`${model.base_url}/chat/completions`, {
-        method: 'POST',
-        headers,
-        signal: abort.signal,
-        body: JSON.stringify({
-          model: model.model,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt }
-          ],
-          temperature,
-          // Omitted unless the user set a budget: the provider's own limit
-          // is the model's, and an app-invented number truncates reasoning
-          // models mid-thought.
-          ...(requestMaxTokens === undefined ? {} : { max_tokens: requestMaxTokens }),
-          // Only when configured: an unset bound is the provider's default,
-          // not an app-invented one.
-          ...(requestEffort ? { reasoning_effort: requestEffort } : {})
-        })
-      })
-      clearTimeout(timer)
-      if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort)
+      if (attemptStart.kind === 'cap') continue
+      const response = attemptStart.response
       if (response.ok) {
         const data = (await response.json()) as {
           choices: {
@@ -1474,31 +1495,9 @@ async function tryModels(
  * process-wide one.
  */
 /**
- * One LLM request at a time, app-wide.
- *
- * Callers enqueue by chaining onto `requestChain`; each waits for its
- * turn and hands the chain to the next. Two properties matter and both
- * come from chaining on the settled (not the raw) promise:
- *
- *   - FIFO, so requests go out in the order work was requested.
- *   - releases on rejection, so a failed or throwing call does not
- *     block every later call for the life of the process.
- */
-let requestChain: Promise<unknown> = Promise.resolve()
-
-function serializeRequest<T>(fn: () => Promise<T>): Promise<T> {
-  const run = requestChain.then(fn, fn)
-  requestChain = run.then(
-    () => undefined,
-    () => undefined
-  )
-  return run
-}
-
-/**
  * One AI *operation* at a time — a whole unit of work, not one request.
  *
- * `serializeRequest` alone was not enough. An operation that makes
+ * A request-level gate alone was not enough. An operation that makes
  * several requests (tailoring a CV and a cover letter, or a retry loop)
  * released the gate between them, so a competing operation's request
  * landed in the middle: a document being written for one job could have
@@ -1511,11 +1510,11 @@ function serializeRequest<T>(fn: () => Promise<T>): Promise<T> {
  * `processItem` calls them: wrapping both layers would be a re-entrant
  * acquire and would deadlock the queue on itself. Callers that are not
  * wrapped (a scan's keyword extraction, say) still get request-level
- * serialization from `serializeRequest`.
+ * gating from `requestGate`.
  *
- * Same chaining shape as `serializeRequest`, and for the same reason: it
- * is FIFO, and it releases on rejection so one failed operation cannot
- * wedge every later one for the life of the process.
+ * Same chaining shape as the request gate's FIFO admission, and for the
+ * same reason: it is FIFO, and it releases on rejection so one failed
+ * operation cannot wedge every later one for the life of the process.
  */
 let operationChain: Promise<unknown> = Promise.resolve()
 
@@ -1656,20 +1655,11 @@ export async function callAI(
     }
   }
 
-  // Every real request passes through one gate, so exactly one is ever
-  // in flight app-wide. The queue processor is already serial, but five
-  // IPC handlers call the scorers/tailorers directly (Recompute Fit,
-  // Tailor, Verify), and those used to run alongside a queue item — two
-  // concurrent requests against the same provider, which is the last
-  // thing that helps when the provider is already rate limiting.
-  //
-  // A promise chain, not a counter: it is FIFO by construction and it
-  // releases on rejection, so one failed call cannot wedge every later
-  // call for the rest of the session. Coalescing is unaffected — that
-  // returns the already-in-flight promise above and never enters here.
-  const promise = serializeRequest(() =>
-    tryModels(models, systemPrompt, userPrompt, temperature, timeoutMs, externalSignal, validateResponse, excludeModelIds, opts?.reasoningEffort, manual)
-  )
+  // Every real request passes through `requestGate` inside `tryModels`, which
+  // caps concurrent requests per provider bucket at MAX_IN_FLIGHT_PER_BUCKET.
+  // Coalescing is unaffected — an identical in-flight request returns the
+  // existing promise above and never enters the gate.
+  const promise = tryModels(models, systemPrompt, userPrompt, temperature, timeoutMs, externalSignal, validateResponse, excludeModelIds, opts?.reasoningEffort, manual)
   inFlightRequests.set(key, promise)
   promise.then(
     () => inFlightRequests.delete(key),

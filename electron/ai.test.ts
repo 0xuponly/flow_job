@@ -1900,7 +1900,8 @@ describe('P1.6 main.ts IPC wiring (models:save / models:add / models:delete)', (
 // Tailor, Verify). Those are separate call sites, so a serial queue loop
 // did not stop the two from running at once — the user could kick off a
 // recompute while the queue was mid-item. Every request now passes
-// through one gate, so only one is ever in flight.
+// through a per-provider gate, so at most MAX_IN_FLIGHT_PER_BUCKET
+// requests are ever in flight against the SAME provider.
 describe('AI request serialization', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -1908,8 +1909,6 @@ describe('AI request serialization', () => {
     vi.spyOn(database, 'listApiModels').mockReturnValue([
       { id: 'm1', name: 'a', enabled: true, base_url: 'https://openrouter.ai', model: 'a', api_key: 'k' } as any
     ])
-    // Distinct prompts defeat callAI's identical-request coalescing, so
-    // each call is genuinely separate work.
     vi.stubGlobal('fetch', vi.fn(async () => {
       await new Promise((r) => setTimeout(r, 10))
       return new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), { status: 200 })
@@ -1917,7 +1916,7 @@ describe('AI request serialization', () => {
   })
 
   function trackConcurrency() {
-    const state = { inFlight: 0, max: 0, order: [] as number[] }
+    const state = { inFlight: 0, max: 0, order: [] as string[] }
     vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
       const body = JSON.parse(init.body as string)
       state.inFlight++
@@ -1930,37 +1929,27 @@ describe('AI request serialization', () => {
     return state
   }
 
-  it('never has more than one request in flight', async () => {
+  it('caps one provider bucket at two in-flight requests', async () => {
     const state = trackConcurrency()
-    await Promise.all([
-      callAI('sys', 'a'),
-      callAI('sys', 'b'),
-      callAI('sys', 'c')
-    ])
-    expect(state.max).toBe(1)
+    await Promise.all([callAI('sys', 'a'), callAI('sys', 'b'), callAI('sys', 'c')])
+    expect(state.max).toBe(2)
   })
 
   it('still runs every queued request', async () => {
-    const state = trackConcurrency()
+    trackConcurrency()
     await Promise.all([callAI('sys', 'a'), callAI('sys', 'b'), callAI('sys', 'c')])
     expect(vi.mocked(fetch)).toHaveBeenCalledTimes(3)
   })
 
-  it('processes them in the order they were requested', async () => {
+  it('admits waiters in the order they were requested', async () => {
     const state = trackConcurrency()
     await Promise.all([callAI('sys', 'first'), callAI('sys', 'second'), callAI('sys', 'third')])
     expect(state.order).toEqual(['first', 'second', 'third'])
   })
 
-  it('does not let a failure wedge the queue for later calls', async () => {
-    // The gate must release on rejection, or one bad call would block
-    // every LLM call in the app for the rest of the session.
+  it('does not let a failure wedge the gate for later calls', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('nope', { status: 500 })))
     await expect(callAI('sys', 'boom')).rejects.toThrow()
-
-    // The 500 puts the model on cooldown, which would fail the next call
-    // for an unrelated reason. Clear it so this measures the gate, not
-    // the health tracker.
     resetModelHealth()
     const state = trackConcurrency()
     await expect(callAI('sys', 'after')).resolves.toBeDefined()
@@ -1968,22 +1957,12 @@ describe('AI request serialization', () => {
   })
 
   it('keeps identical-request coalescing working', async () => {
-    // Coalescing returns the in-flight promise. If the gate were applied
-    // to the shared promise rather than the dispatch, this would
-    // self-deadlock.
     const state = trackConcurrency()
     const [x, y] = await Promise.all([callAI('sys', 'same'), callAI('sys', 'same')])
     expect(x.content).toBe('ok')
     expect(y.content).toBe('ok')
     expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1)
     expect(state.max).toBe(1)
-  })
-
-  it('serializes concurrent queue work and a direct IPC call together', async () => {
-    const state = trackConcurrency()
-    await Promise.all([callAI('sys', 'from-queue'), callAI('sys', 'from-renderer')])
-    expect(state.max).toBe(1)
-    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -2355,10 +2334,10 @@ describe('timeout cooldown', () => {
     }))
   }
 
-  // callAI reaches tryModels through serializeRequest's promise chain, so
-  // the abort timer does not exist until the microtask queue has turned.
-  // Advancing the clock before then would sail past a timer that has not
-  // been armed yet, and a hung request would never be aborted.
+  // callAI reaches tryModels through the request gate, so the abort timer
+  // does not exist until the microtask queue has turned. Advancing the
+  // clock before then would sail past a timer that has not been armed yet,
+  // and a hung request would never be aborted.
   async function settle(): Promise<void> {
     await Promise.resolve()
     await Promise.resolve()
