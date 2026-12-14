@@ -119,7 +119,7 @@ vi.mock('./database', () => ({
 import { AUTO_REGEN_MAX, AUTO_REVIVE_COOLDOWN_MS, AUTO_REVIVE_MAX } from './types'
 import { withAiOperation, setAiOperationConcurrencyForTests } from './ai'
 import { withTargetLock, documentTargetKey } from './targetLock'
-import { processQueue, enqueue, listQueueInPickOrder, retryQueueItem, removeQueueItem, clearQueue, reclaimInterruptedItems, startQueueProcessor, stopQueueProcessor } from './aiQueue'
+import { processQueue, tickQueue, waitForQueueIdle, enqueue, listQueueInPickOrder, retryQueueItem, removeQueueItem, clearQueue, reclaimInterruptedItems, startQueueProcessor, stopQueueProcessor } from './aiQueue'
 import { scoreOneJobInBackground } from './fitScorer'
 import { tailorJobDocsForJob } from './tailorJobDocs'
 import { getAIQueue, updateAIQueueItem, removeAIQueueItem, addAIQueueItem, clearAIQueue, getJob, getDocument, listJobDocuments, getDocumentAutoRegenAttempts, bumpDocumentAutoRegenAttempts } from './database'
@@ -1916,5 +1916,60 @@ describe('concurrent queue dispatch and target locks', () => {
     await direct
     expect(mockedVerify).toHaveBeenCalledTimes(2)
     expect(max).toBe(1)
+  })
+
+  it('runs due items up to the pool capacity and claims each once', async () => {
+    // The dispatcher launches into the pool's free slots instead of
+    // awaiting each row in turn, so two rows are in flight at once when
+    // the capacity is 2. `max` is the observable proof: a serial pass
+    // could only ever reach 1.
+    setAiOperationConcurrencyForTests(2)
+    let inFlight = 0
+    let max = 0
+    mockedGetQueue.mockReturnValue([
+      queueItem({ id: 1, type: 'generate_cv', jobId: 1, status: 'pending' }),
+      queueItem({ id: 2, type: 'generate_cv', jobId: 2, status: 'pending' }),
+      queueItem({ id: 3, type: 'generate_cv', jobId: 3, status: 'pending' })
+    ] as never)
+    mockedTailorDoc.mockImplementation(async () => {
+      inFlight++
+      max = Math.max(max, inFlight)
+      await new Promise((r) => setTimeout(r, 20))
+      inFlight--
+      return { content: 'x', document_id: 1 } as never
+    })
+
+    await processQueue()
+
+    expect(max).toBe(2)
+    expect(mockedTailorDoc).toHaveBeenCalledTimes(3)
+    const processingClaims = mockedUpdate.mock.calls.filter(
+      (callArgs: unknown[]) => (callArgs[1] as { status?: string } | undefined)?.status === 'processing'
+    )
+    expect(processingClaims).toHaveLength(3)
+  })
+
+  it('tickQueue returns after launching and waitForQueueIdle drains', async () => {
+    // The 30s interval must not wait for the work it launches: a tick
+    // dispatches into free slots and returns, and the next tick tops the
+    // pool up. `waitForQueueIdle` is the only thing that waits.
+    setAiOperationConcurrencyForTests(2)
+    let release!: () => void
+    const hold = new Promise<void>((r) => {
+      release = r
+    })
+    mockedGetQueue.mockReturnValue([
+      queueItem({ id: 1, type: 'generate_cv', jobId: 1, status: 'pending' })
+    ] as never)
+    mockedTailorDoc.mockImplementation(async () => {
+      await hold
+      return { content: 'x', document_id: 1 } as never
+    })
+
+    await tickQueue()
+    expect(mockedTailorDoc).toHaveBeenCalledTimes(1)
+    release()
+    await waitForQueueIdle()
+    expect(mockedRemove).toHaveBeenCalled()
   })
 })

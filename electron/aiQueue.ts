@@ -1,6 +1,6 @@
 import { getAIQueue, updateAIQueueItem, removeAIQueueItem, addAIQueueItem, clearAIQueue, getDocument, getJob, getSettings, listJobDocuments, getDocumentAutoRegenAttempts, bumpDocumentAutoRegenAttempts, setDocumentContent, writeTailorTimingFields, recomputeJobStatusFromDocs } from './database'
 import { log } from './logger'
-import { withAiOperation } from './ai'
+import { withAiOperation, aiOperationSlots } from './ai'
 import { withTargetLock, queueItemTargetKeys } from './targetLock'
 // ONE import from './ai', deliberately: the two "don't charge an attempt for
 // a condition that made no request" mechanisms are siblings, so the module
@@ -1241,6 +1241,87 @@ let processorTimer: ReturnType<typeof setInterval> | null = null
 let passInFlight = false
 
 /**
+ * The queue items currently in flight, keyed by row id.
+ *
+ * A pass no longer awaits each row in turn: it launches rows into the AI
+ * pool's free slots and keeps going, so the pool — not the pass — is what
+ * bounds how much runs at once. This map is the pass's own record of what
+ * it launched, and it is what the next tick consults before launching
+ * more, so a row that is already running is never launched twice.
+ *
+ * Keyed by row id rather than being a list because the identity that
+ * matters is "this row is already running": a snapshot taken on a later
+ * tick can name the same row, and the map answers that in one lookup.
+ */
+const activeOperations = new Map<number, Promise<void>>()
+
+/**
+ * How many AI operations are running, and how many may run at once.
+ *
+ * This is the pool's own answer, and it is read defensively. A test
+ * suite that replaces the `./ai` module wholesale — rather than
+ * spreading the real one — has no `aiOperationSlots` to give, and
+ * reading a missing export throws. The dispatcher must not fail for
+ * want of an introspection helper, so the fallback is capacity 1 with
+ * the dispatcher's own in-flight count as the active count: one
+ * operation at a time, which is the pool's own default and the queue's
+ * historical behaviour.
+ */
+function poolSlots(): { active: number; capacity: number } {
+  try {
+    return aiOperationSlots()
+  } catch {
+    return { active: activeOperations.size, capacity: 1 }
+  }
+}
+
+/**
+ * Start one queue item without waiting for it.
+ *
+ * The row's own work is `processItem`, which holds the AI slot and the
+ * target lock for its whole duration. This wrapper adds the two things
+ * the dispatcher needs around it: the row's promise is recorded so the
+ * dispatcher knows what is in flight, and an unexpected throw is logged
+ * rather than left to become an unhandled rejection (the promise in the
+ * map is awaited by `waitForQueueIdle`, but a throw between the launch and
+ * the map write would otherwise escape).
+ *
+ * The stall report lives here rather than in the pass, because the pass
+ * finishes long before the work it launched does: a pass that launches
+ * three rows returns while all three are still running, so the report
+ * has to happen when the LAST row settles, not when the pass ends.
+ */
+function launchItem(item: AIQueueItem, epoch: number): void {
+  if (activeOperations.has(item.id)) return
+  const run = processItem(item, epoch)
+    .catch((err) => {
+      log.ai.error(
+        `aiQueue: item ${item.id} failed unexpectedly: ${err instanceof Error ? err.message : String(err)}`
+      )
+    })
+    .finally(() => {
+      activeOperations.delete(item.id)
+      if (activeOperations.size === 0) {
+        reportStalledQueue(Date.now(), PROVIDER_REPROBE_CAP_MS)
+      }
+    })
+  activeOperations.set(item.id, run)
+}
+
+/**
+ * Wait until nothing this dispatcher launched is still running.
+ *
+ * The drain semantics live here so a caller that wants "the queue has
+ * actually finished the work" has one place to ask, and the tick path
+ * never has to wait for it.
+ */
+export async function waitForQueueIdle(): Promise<void> {
+  while (activeOperations.size > 0) {
+    await Promise.allSettled(Array.from(activeOperations.values()))
+  }
+}
+
+/**
  * Bumped every time the user clears the queue.
  *
  * A pass reads the queue once and then works through a snapshot, so a
@@ -1314,8 +1395,15 @@ export function startQueueProcessor(intervalMs = 30000): void {
   // Before the first pass, so a row stranded by a crash is requeued
   // rather than sitting invisible for the life of this process.
   reclaimInterruptedItems()
-  processQueue()
-  processorTimer = setInterval(processQueue, intervalMs)
+  // The poll uses `tickQueue`, not `processQueue`: a tick dispatches into
+  // the pool's free slots and returns, so the poll keeps ticking while
+  // the launched work is still running. `processQueue` waits for the work
+  // it launched, which is right for a caller that wants the queue
+  // finished and wrong for an interval that must keep firing.
+  void tickQueue()
+  processorTimer = setInterval(() => {
+    void tickQueue()
+  }, intervalMs)
 }
 
 export function stopQueueProcessor(): void {
@@ -1351,10 +1439,31 @@ export async function processQueue(): Promise<void> {
   // A pass already running owns the store for this tick; a second
   // concurrent pass would double LLM concurrency and race the
   // first pass's status writes.
+  await runPassGuarded(true)
+}
+
+// The 30s interval uses this: a tick dispatches work into free pool slots
+// and returns immediately; the next tick tops up the pool.
+//
+// The distinction from `processQueue` matters because the poll interval
+// is shorter than a pass's work at capacity > 1. A tick that waited for
+// the work it launched would hold `passInFlight` for the whole run and
+// the next tick would be suppressed — the poll would stop polling. A
+// tick that launches and returns keeps the poll alive, and the pool
+// itself is what bounds the concurrency.
+export async function tickQueue(): Promise<void> {
+  await runPassGuarded(false)
+}
+
+async function runPassGuarded(drain: boolean): Promise<void> {
   if (passInFlight) return
   passInFlight = true
   try {
-    await runPass()
+    if (drain) {
+      await runPass()
+    } else {
+      await runTickPass()
+    }
   } finally {
     // Released even on throw, or one bad pass would wedge the queue
     // for the rest of the process's life.
@@ -1362,11 +1471,23 @@ export async function processQueue(): Promise<void> {
   }
 }
 
+// The DRAIN pass: it waits for the work it launched before returning, so
+// a caller that asks for a pass gets the queue's work finished.
 async function runPass(): Promise<void> {
-  const queue = getAIQueue()
-  const now = Date.now()
+  await runPassBody(getAIQueue(), Date.now(), true)
+}
+
+// The TICK pass: it launches into the pool's free slots and returns
+// while that work is still running. The pool is what bounds the
+// concurrency, so the poll keeps ticking instead of being suppressed
+// for the length of a run.
+async function runTickPass(): Promise<void> {
+  await runPassBody(getAIQueue(), Date.now(), false)
+}
+
+async function runPassBody(queue: AIQueueItem[], now: number, drain: boolean): Promise<void> {
   try {
-    await runPassBody(queue, now)
+    await runPassBodyInner(queue, now, drain)
   } finally {
     // Every exit, including the two early returns below and a throw from a
     // row, gets its outcome recorded — and the outcome is read fresh from
@@ -1377,11 +1498,19 @@ async function runPass(): Promise<void> {
     // it is the ceiling of the ladder `parkBlockedRow` parks on, so it is the
     // point past which this queue is no longer trying harder — see
     // `queueStalls.ts` for the rule that turns a refusal into a record.
-    reportStalledQueue(Date.now(), PROVIDER_REPROBE_CAP_MS)
+    //
+    // The report is skipped while work is still in flight, because a pass
+    // that launched rows finishes long before those rows do. The last
+    // row to settle reports instead (see `launchItem`), so the stall is
+    // recorded against the state of the queue at the moment the work
+    // stopped, not against a half-finished snapshot.
+    if (activeOperations.size === 0) {
+      reportStalledQueue(Date.now(), PROVIDER_REPROBE_CAP_MS)
+    }
   }
 }
 
-async function runPassBody(queue: AIQueueItem[], now: number): Promise<void> {
+async function runPassBodyInner(queue: AIQueueItem[], now: number, drain: boolean): Promise<void> {
   // Every eligible model is cooling down: there is nothing this pass can
   // accomplish, so it does not claim a row.
   //
@@ -1474,11 +1603,39 @@ async function runPassBody(queue: AIQueueItem[], now: number): Promise<void> {
   // P1.7: re-sort on every pass so the ordering reflects the live fit
   // scores, not the order items happened to be enqueued in.
   const epoch = clearEpoch
-  for (const item of pickOrder(due)) {
-    // A clear mid-pass invalidates everything this pass snapshotted.
-    if (epoch !== clearEpoch) return
-    await processItem(item, epoch)
+  const ordered = pickOrder(due)
+  let index = 0
+  // Launch rows into the pool's free slots instead of awaiting each one
+  // in turn. The pool is the bound: at capacity 1 this launches exactly
+  // one row at a time, which is the historical behaviour, and at capacity
+  // N it runs N rows concurrently.
+  const launchWhileRoom = (): void => {
+    while (index < ordered.length) {
+      // A clear mid-pass invalidates everything this pass snapshotted.
+      if (epoch !== clearEpoch) return
+      const { active, capacity } = poolSlots()
+      if (active >= capacity) return
+      const item = ordered[index++]
+      if (activeOperations.has(item.id)) continue
+      launchItem(item, epoch)
+    }
   }
+  launchWhileRoom()
+  if (!drain) return
+  // Exported `processQueue()` keeps the historical one-call-drains-a-pass
+  // semantics for tests and callers. Each freed slot launches the next
+  // due item until the snapshot has been processed once.
+  while (index < ordered.length) {
+    if (epoch !== clearEpoch) return
+    if (activeOperations.size === 0) {
+      launchWhileRoom()
+      if (activeOperations.size === 0) break
+    }
+    await Promise.race(
+      Array.from(activeOperations.values()).map((p) => p.then(() => undefined, () => undefined))
+    )
+  }
+  await waitForQueueIdle()
 }
 
 /**
