@@ -1441,6 +1441,13 @@ async function tryModels(
         rateLimited = true
         errors.push(`${model.name}: rate limited (429)`)
         recordModelFailure(model, 429, false)
+        // Per-bucket rate-limit telemetry for the concurrency
+        // acceptance measurement (spec section 9). One line per 429
+        // response, opt-in, so the default run pays only a string
+        // compare.
+        if (process.env.FLOW_JOB_DEBUG_AI === '1') {
+          log.ai.info(`[ai] 429 bucket=${provider} name="${model.name}"`)
+        }
       } else if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 425) {
         // Persistent client error — auth, payment required, not found, etc.
         // These won't fix themselves on retry, so record the failure with
