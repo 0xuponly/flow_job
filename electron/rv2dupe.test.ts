@@ -1240,22 +1240,22 @@ describe('5. the five previously-fixed defects are still fixed', () => {
     // `pausedCapRows` sit above every one of these sites. Same cross-check,
     // same answer — no call site added, removed or reclassified.
     expect(rows.filter((r) => r.manual).map((r) => `${r.where}:${r.line}`).sort()).toEqual([
-      'electron/aiQueue.ts:1035',
-      'electron/aiQueue.ts:1037',
-      'electron/main.ts:653',
-      'electron/main.ts:695',
-      'electron/main.ts:910',
-      'electron/main.ts:956'
+      'electron/aiQueue.ts:1046',
+      'electron/aiQueue.ts:1048',
+      'electron/main.ts:679',
+      'electron/main.ts:727',
+      'electron/main.ts:942',
+      'electron/main.ts:988'
     ])
     expect(rows.filter((r) => !r.manual).map((r) => `${r.where}:${r.line}`).sort()).toEqual([
-      'electron/aiQueue.ts:1002',
-      'electron/aiQueue.ts:845',
-      'electron/aiQueue.ts:902',
+      'electron/aiQueue.ts:1013',
+      'electron/aiQueue.ts:856',
+      'electron/aiQueue.ts:913',
       'electron/docsAutoQueue.ts:253',
       'electron/fitAutoScore.ts:191',
       'electron/fitScorer.ts:136',
-      'electron/main.ts:670',
-      'electron/main.ts:925'
+      'electron/main.ts:696',
+      'electron/main.ts:957'
     ])
 
     // Polarity, checked against the source rather than the table: each

@@ -13,6 +13,7 @@ import {
   wrapDekWithPassphrase
 } from './backupCrypto'
 import { tailorDocument, generateFollowUpMessage, regenerateSection, verifyDocumentContent, scoreJobFit, extractJobKeywordsV3, RateLimitError, resetModelHealthByIds, withAiOperation, type AiCallOptions } from './ai'
+import { withTargetLock, documentTargetKey, jobLaneTargetKey } from './targetLock'
 import { providerSpendRows, type ProviderSpend } from './providerSpend'
 import { sanitizeDocument } from './tailorJobDocs'
 import { scoreOneJobInBackground } from './fitScorer'
@@ -283,10 +284,13 @@ function createWindow(): void {
  * `sanitizeDocument` is imported, not restated, so all three store paths
  * share ONE implementation and cannot drift.
  *
- * Deliberately placed AFTER `withAiOperation`, so the sanitizing and the
- * store write happen with the AI slot released: neither is a model call, and
- * holding a slot across a full-store encrypt-and-rename would serialise the
- * queue behind it.
+ * The sanitizing and the store write run INSIDE the target lock, together
+ * with the model call: the lock is a mutual exclusion over the document this
+ * call is about to write, and releasing it between generation and persistence
+ * would let a competing operation write the same document in that gap and
+ * have its write clobbered by this one. The AI slot is a separate, wider
+ * budget (how many model calls may be in flight at once) and is still held
+ * for the whole operation.
  *
  * `setDocumentContent` is an UPDATE of the row `tailorDocument` already
  * created — one generation, one row, one create plus this write, exactly the
@@ -309,16 +313,26 @@ async function tailorAndSanitize(
   request: TailorRequest,
   opts: AiCallOptions
 ): Promise<TailorResult> {
-  const result = await withAiOperation(() => tailorDocument(request, opts), opts.manual ? 'user' : 'background')
-  const docType: 'cv' | 'cover_letter' =
-    request.document_type === 'cv' ? 'cv' : 'cover_letter'
-  const sanitized = sanitizeDocument(
-    result.content,
-    docType,
-    db.getJob(request.job_id)?.description ?? ''
+  const keys =
+    request.document_id != null
+      ? [documentTargetKey(request.document_id)]
+      : [jobLaneTargetKey(request.job_id, request.document_type === 'cv' ? 'cv' : 'cover_letter')]
+  return withAiOperation(
+    () =>
+      withTargetLock(keys, async () => {
+        const result = await tailorDocument(request, opts)
+        const docType: 'cv' | 'cover_letter' =
+          request.document_type === 'cv' ? 'cv' : 'cover_letter'
+        const sanitized = sanitizeDocument(
+          result.content,
+          docType,
+          db.getJob(request.job_id)?.description ?? ''
+        )
+        const stored = db.setDocumentContent(result.document_id, sanitized.content, result.modelUsed)
+        return { content: sanitized.content, document_id: stored?.id ?? result.document_id }
+      }),
+    opts.manual ? 'user' : 'background'
   )
-  const stored = db.setDocumentContent(result.document_id, sanitized.content, result.modelUsed)
-  return { content: sanitized.content, document_id: stored?.id ?? result.document_id }
 }
 
 function registerIpc(): void {
@@ -425,7 +439,9 @@ function registerIpc(): void {
     // score=null and is updated in place when the LLM call resolves
     // (or falls back to a heuristic). Errors surface as fit_last_error
     // in the row.
-    void withAiOperation(() => scoreOneJobInBackground(job.id))
+    void withAiOperation(() =>
+      withTargetLock([jobLaneTargetKey(job.id, 'score')], () => scoreOneJobInBackground(job.id))
+    )
     return { job, wasBlacklisted }
   })
   ipcMain.handle('jobs:update', (_e, id: number, fields: Partial<CreateJobInput & { status: JobStatus }>) =>
@@ -447,7 +463,9 @@ function registerIpc(): void {
       // returned so the renderer can prompt the user to confirm.
       const { job, wasBlacklisted } = db.createJob(input, { skipDuplicateCheck: true, force: true })
       // Fire-and-forget background fit scoring for the imported job.
-      void withAiOperation(() => scoreOneJobInBackground(job.id))
+      void withAiOperation(() =>
+        withTargetLock([jobLaneTargetKey(job.id, 'score')], () => scoreOneJobInBackground(job.id))
+      )
       // Notify all renderers that a job was imported so lists can refresh.
       for (const win of BrowserWindow.getAllWindows()) {
         if (!win.isDestroyed()) win.webContents.send('job:imported', job)
@@ -493,7 +511,10 @@ function registerIpc(): void {
     // entry points that the per-provider spend cap (ai.ts) does NOT stop —
     // the cap exists to bound what the app spends on its own, and a person
     // asking for one score is not the app spending on its own.
-    const updated = await withAiOperation(() => scoreOneJobInBackground(id, undefined, MANUAL), 'user')
+    const updated = await withAiOperation(
+      () => withTargetLock([jobLaneTargetKey(id, 'score')], () => scoreOneJobInBackground(id, undefined, MANUAL)),
+      'user'
+    )
     if (!updated) {
       throw new Error(`Job ${id} not found`)
     }
@@ -630,10 +651,14 @@ function registerIpc(): void {
   ): Promise<VerificationResult | { throttled: true }> {
     try {
       const result = await withAiOperation(
-        () => verifyDocumentContent(jobId, documentId, docType, byPress ? MANUAL : AUTOMATED),
+        () =>
+          withTargetLock([documentTargetKey(documentId)], async () => {
+            const review = await verifyDocumentContent(jobId, documentId, docType, byPress ? MANUAL : AUTOMATED)
+            db.recomputeJobStatusFromDocs(jobId)
+            return review
+          }),
         byPress ? 'user' : 'background'
       )
-      db.recomputeJobStatusFromDocs(jobId)
       return result
     } catch (err) {
       if (err instanceof RateLimitError) return { throttled: true }
@@ -688,7 +713,10 @@ function registerIpc(): void {
     try {
       // `manual`: the user pressed Regenerate — see `MANUAL` above.
       return await withAiOperation(
-        () => regenerateSection(documentId, sectionName, jobId, extraContext, undefined, MANUAL),
+        () =>
+          withTargetLock([documentTargetKey(documentId)], () =>
+            regenerateSection(documentId, sectionName, jobId, extraContext, undefined, MANUAL)
+          ),
         'user'
       )
     } catch (err) {

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { AIQueueItem, Document, Job } from './types'
 
 // The score_fit case lazy-imports ./fitScorer, so mock it before importing
@@ -117,7 +117,8 @@ vi.mock('./database', () => ({
 }))
 
 import { AUTO_REGEN_MAX, AUTO_REVIVE_COOLDOWN_MS, AUTO_REVIVE_MAX } from './types'
-import { withAiOperation } from './ai'
+import { withAiOperation, setAiOperationConcurrencyForTests } from './ai'
+import { withTargetLock, documentTargetKey } from './targetLock'
 import { processQueue, enqueue, listQueueInPickOrder, retryQueueItem, removeQueueItem, clearQueue, reclaimInterruptedItems, startQueueProcessor, stopQueueProcessor } from './aiQueue'
 import { scoreOneJobInBackground } from './fitScorer'
 import { tailorJobDocsForJob } from './tailorJobDocs'
@@ -1838,5 +1839,82 @@ describe('queue items hold the AI operation slot', () => {
     await pass
     await direct
     expect(directRan).toBe(true)
+  })
+})
+
+// The pool admits N operations at once, so two operations that touch the
+// SAME document can be in flight together unless something else excludes
+// them. That exclusion is the target lock: an operation's target keys are
+// the document (or the job lane) it is about to write, and two operations
+// with the same key must never overlap.
+//
+// The two that can actually overlap are a QUEUE row and a DIRECT IPC
+// handler (Recompute Fit / Tailor / Verify): the queue dispatches its own
+// rows one at a time, but the renderer can press a button while a row is
+// mid-flight, and the pool at capacity > 1 admits both. Before the lock,
+// both read-modify-wrote the same document row and the later write
+// silently clobbered the earlier one.
+describe('concurrent queue dispatch and target locks', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    // mockReset, not mockReturnValue: earlier blocks install their own
+    // updateAIQueueItem implementations (vi.clearAllMocks does not remove
+    // those), and a leaked one reports "row not found" for an id it does
+    // not know about, which makes processItem bail before doing any work.
+    mockedUpdate.mockReset().mockReturnValue(true)
+  })
+  afterEach(() => {
+    // The pool capacity is process-wide state; leave it as the suite
+    // found it so a later block is not silently running with capacity 2.
+    setAiOperationConcurrencyForTests(1)
+  })
+
+  it('never overlaps a queue row with a direct operation on the same document', async () => {
+    // Capacity 2 is what makes the race possible: with capacity 1 the
+    // pool alone would serialise the two and the test would pass without
+    // the lock doing anything.
+    setAiOperationConcurrencyForTests(2)
+    let inFlight = 0
+    let max = 0
+    let releaseFirst!: () => void
+    const firstHold = new Promise<void>((r) => {
+      releaseFirst = r
+    })
+    let call = 0
+    mockedGetQueue.mockReturnValue([
+      queueItem({ id: 1, type: 'verify', jobId: 1, documentId: 5, status: 'pending' })
+    ] as never)
+    mockedGetDocument.mockImplementation((id: number) => ({ id, type: 'cv', content: 'x' }) as never)
+    mockedVerify.mockImplementation(async () => {
+      call++
+      const mine = call
+      inFlight++
+      max = Math.max(max, inFlight)
+      if (mine === 1) await firstHold
+      await new Promise((r) => setTimeout(r, 5))
+      inFlight--
+      return { kind: 'review', score: 90, passed: true, feedback: '', rules: [] } as never
+    })
+
+    // The queue row starts first and holds the document's key.
+    const pass = processQueue()
+    await new Promise((r) => setTimeout(r, 10))
+    expect(mockedVerify).toHaveBeenCalledTimes(1)
+
+    // A direct operation on the SAME document, taken through the same
+    // lock the queue row holds, must wait for it.
+    const direct = withTargetLock([documentTargetKey(5)], async () => {
+      await mockedVerify(1, 5, 'cv', {} as never)
+    })
+    await new Promise((r) => setTimeout(r, 10))
+    // Still one: the direct operation is blocked by the lock, not merely
+    // queued behind the pool.
+    expect(mockedVerify).toHaveBeenCalledTimes(1)
+
+    releaseFirst()
+    await pass
+    await direct
+    expect(mockedVerify).toHaveBeenCalledTimes(2)
+    expect(max).toBe(1)
   })
 })

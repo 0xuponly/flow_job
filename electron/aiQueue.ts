@@ -1,6 +1,7 @@
 import { getAIQueue, updateAIQueueItem, removeAIQueueItem, addAIQueueItem, clearAIQueue, getDocument, getJob, getSettings, listJobDocuments, getDocumentAutoRegenAttempts, bumpDocumentAutoRegenAttempts, setDocumentContent, writeTailorTimingFields, recomputeJobStatusFromDocs } from './database'
 import { log } from './logger'
 import { withAiOperation } from './ai'
+import { withTargetLock, queueItemTargetKeys } from './targetLock'
 // ONE import from './ai', deliberately: the two "don't charge an attempt for
 // a condition that made no request" mechanisms are siblings, so the module
 // that has to tell them apart needs both of their types and both of their
@@ -762,286 +763,297 @@ async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
     // `switch` body is left ungated deliberately: processItem calls the
     // AI functions that the IPC handlers also call, and wrapping both
     // layers would deadlock on a re-entrant acquire.
+    //
+    // The TARGET LOCK is the second, narrower exclusion. The slot is a
+    // capacity budget; the lock is a mutual exclusion over what is being
+    // written. Two operations at once on the SAME document — a queue row
+    // and a direct Verify press, say — both fit in the pool's budget and
+    // would read-modify-write the same row, the later write clobbering the
+    // earlier one. `queueItemTargetKeys` names what this row is about
+    // (its document, or its job lane when it has no document), so the row
+    // and the direct handler exclude each other.
     await withAiOperation(async () => {
-      switch (item.type) {
-      case 'generate_cv':
-      case 'generate_cover_letter': {
-        const docType = item.type === 'generate_cv' ? 'cv' : 'cover_letter'
-        // `documentId` is set only on an auto-regeneration (a rebuild of
-        // a document that failed its review). It is handed to
-        // tailorDocument so the rebuild REPLACES that row instead of
-        // inserting a new one: a new row would carry no
-        // auto_regen_attempts, so the loop's budget would reset every
-        // round and AUTO_REGEN_MAX could never be reached.
-        const startedAt = Date.now()
-        const result = await tailorDocument({
-          job_id: item.jobId,
-          document_type: docType,
-          document_id: item.documentId
-        }, opts)
-        const ms = Date.now() - startedAt
+      await withTargetLock(queueItemTargetKeys(item), async () => {
+        switch (item.type) {
+        case 'generate_cv':
+        case 'generate_cover_letter': {
+          const docType = item.type === 'generate_cv' ? 'cv' : 'cover_letter'
+          // `documentId` is set only on an auto-regeneration (a rebuild of
+          // a document that failed its review). It is handed to
+          // tailorDocument so the rebuild REPLACES that row instead of
+          // inserting a new one: a new row would carry no
+          // auto_regen_attempts, so the loop's budget would reset every
+          // round and AUTO_REGEN_MAX could never be reached.
+          const startedAt = Date.now()
+          const result = await tailorDocument({
+            job_id: item.jobId,
+            document_type: docType,
+            document_id: item.documentId
+          }, opts)
+          const ms = Date.now() - startedAt
 
-        // What `tailorJobDocsForJob` does after its own `tailorDocument`
-        // call, and what this case did not do while the fit-landing trigger
-        // was the only producer of the both-documents unit.
-        //
-        // SANITIZATION. `tailorDocument` stores the RAW provider output,
-        // because the ceilings and the rule checks can only run once the
-        // model has returned. `sanitizeDocument` is the one implementation of
-        // both, imported from the tailoring module rather than restated here,
-        // so the two lanes cannot drift. It performs no I/O; storing its
-        // output is this caller's job, and `setDocumentContent` is an UPDATE
-        // of the row `tailorDocument` already created — one generation, one
-        // row, one write, which is Finding 2's fix preserved. A `null` return
-        // means the user deleted the document in the gap and is left as-is:
-        // inserting a replacement would resurrect it behind their back.
-        const { sanitizeDocument } = await import('./tailorJobDocs')
-        const sanitized = sanitizeDocument(
-          result.content,
-          docType,
-          getJob(item.jobId)?.description ?? ''
-        )
-        setDocumentContent(result.document_id, sanitized.content, result.modelUsed)
+          // What `tailorJobDocsForJob` does after its own `tailorDocument`
+          // call, and what this case did not do while the fit-landing trigger
+          // was the only producer of the both-documents unit.
+          //
+          // SANITIZATION. `tailorDocument` stores the RAW provider output,
+          // because the ceilings and the rule checks can only run once the
+          // model has returned. `sanitizeDocument` is the one implementation of
+          // both, imported from the tailoring module rather than restated here,
+          // so the two lanes cannot drift. It performs no I/O; storing its
+          // output is this caller's job, and `setDocumentContent` is an UPDATE
+          // of the row `tailorDocument` already created — one generation, one
+          // row, one write, which is Finding 2's fix preserved. A `null` return
+          // means the user deleted the document in the gap and is left as-is:
+          // inserting a replacement would resurrect it behind their back.
+          const { sanitizeDocument } = await import('./tailorJobDocs')
+          const sanitized = sanitizeDocument(
+            result.content,
+            docType,
+            getJob(item.jobId)?.description ?? ''
+          )
+          setDocumentContent(result.document_id, sanitized.content, result.modelUsed)
 
-        // DOC-DERIVED STATUS. `recomputeJobStatusFromDocs` is the only thing
-        // that moves a job out of Sourced, and until now the per-unit cases
-        // never called it — so every fit-landing-triggered and
-        // sweep-triggered job was stranded in the Sourced column forever
-        // with both documents already generated. Same call, same rule, same
-        // place in the sequence as the `tailor_job_docs` case below: after
-        // the document is stored, before the queue row is retired. The rule
-        // itself is unchanged and still user-owned: documents drive
-        // sourced <-> reviewing only, and 'ready' is the user's decision.
-        recomputeJobStatusFromDocs(item.jobId)
+          // DOC-DERIVED STATUS. `recomputeJobStatusFromDocs` is the only thing
+          // that moves a job out of Sourced, and until now the per-unit cases
+          // never called it — so every fit-landing-triggered and
+          // sweep-triggered job was stranded in the Sourced column forever
+          // with both documents already generated. Same call, same rule, same
+          // place in the sequence as the `tailor_job_docs` case below: after
+          // the document is stored, before the queue row is retired. The rule
+          // itself is unchanged and still user-owned: documents drive
+          // sourced <-> reviewing only, and 'ready' is the user's decision.
+          recomputeJobStatusFromDocs(item.jobId)
 
-        // TIMING. `writeTailorTimingFields` is the user's only "documents
-        // built at" stamp. `ms_cv` / `ms_cl` are both written by the
-        // signature, so the unit this call did NOT just generate carries its
-        // existing measurement forward instead of having it overwritten with
-        // a fabricated 0 — otherwise the CV's timing was destroyed by the
-        // cover letter that landed a second later, which is exactly what
-        // happened when one lane measured both documents at once.
-        const job = getJob(item.jobId)
-        writeTailorTimingFields({
-          jobId: item.jobId,
-          ms_cv: docType === 'cv' ? ms : (job?.tailor_ms_cv ?? 0),
-          ms_cl: docType === 'cover_letter' ? ms : (job?.tailor_ms_cl ?? 0),
-          generatedAt: Date.now(),
-          lastError: null
-        })
-        removeAIQueueItem(item.id)
-        // P1.7 §2: chain the review, exactly as the `tailor_job_docs`
-        // case does. Without this the cycle was verify -> regenerate ->
-        // STOP: the rebuilt document was never reviewed again, so the
-        // user was left looking at an unreviewed document presented as
-        // the job's regenerated CV, and the loop could never advance
-        // past a single round.
-        //
-        // A first generation (no documentId) creates its document here
-        // rather than through `tailor_job_docs`, so it gets the same
-        // review chain — otherwise a directly queued generate_* would
-        // land an unreviewed document too.
-        if (epoch !== clearEpoch) return
-        enqueue({ type: 'verify', jobId: item.jobId, documentId: result.document_id })
-        break
-      }
-      case 'regenerate_section': {
-        if (!item.documentId || !item.sectionName) {
+          // TIMING. `writeTailorTimingFields` is the user's only "documents
+          // built at" stamp. `ms_cv` / `ms_cl` are both written by the
+          // signature, so the unit this call did NOT just generate carries its
+          // existing measurement forward instead of having it overwritten with
+          // a fabricated 0 — otherwise the CV's timing was destroyed by the
+          // cover letter that landed a second later, which is exactly what
+          // happened when one lane measured both documents at once.
+          const job = getJob(item.jobId)
+          writeTailorTimingFields({
+            jobId: item.jobId,
+            ms_cv: docType === 'cv' ? ms : (job?.tailor_ms_cv ?? 0),
+            ms_cl: docType === 'cover_letter' ? ms : (job?.tailor_ms_cl ?? 0),
+            generatedAt: Date.now(),
+            lastError: null
+          })
           removeAIQueueItem(item.id)
-          return
+          // P1.7 §2: chain the review, exactly as the `tailor_job_docs`
+          // case does. Without this the cycle was verify -> regenerate ->
+          // STOP: the rebuilt document was never reviewed again, so the
+          // user was left looking at an unreviewed document presented as
+          // the job's regenerated CV, and the loop could never advance
+          // past a single round.
+          //
+          // A first generation (no documentId) creates its document here
+          // rather than through `tailor_job_docs`, so it gets the same
+          // review chain — otherwise a directly queued generate_* would
+          // land an unreviewed document too.
+          if (epoch !== clearEpoch) return
+          enqueue({ type: 'verify', jobId: item.jobId, documentId: result.document_id })
+          break
         }
-        await regenerateSection(item.documentId, item.sectionName, item.jobId, item.extraContext, undefined, opts)
-        removeAIQueueItem(item.id)
-        break
-      }
-      case 'verify': {
-        if (!item.documentId) {
-          removeAIQueueItem(item.id)
-          return
-        }
-        const doc = getDocument(item.documentId)
-        if (!doc) {
-          removeAIQueueItem(item.id)
-          return
-        }
-        const result = await verifyDocumentContent(item.jobId, item.documentId, doc.type, opts)
-        removeAIQueueItem(item.id)
-        // P1.7 §2: review < PASSING_REVIEW_SCORE triggers one
-        // auto-regeneration of the SAME doc type, bounded by
-        // AUTO_REGEN_MAX attempts. A `skip` result (deleted document,
-        // parse failure, rate-limited) is NOT a failing review and
-        // must not feed the loop — callers already treat skip as
-        // "no review happened".
-        if (result.kind === 'review' && result.score < PASSING_REVIEW_SCORE) {
-          // The counter is read and bumped on the document the
-          // review just ran against. That is also the document the
-          // regeneration below REPLACES IN PLACE, so the budget
-          // carries across rounds: read 0 -> bump 1 -> rebuild the
-          // same row -> re-queue the review of that same row, until
-          // the counter reaches AUTO_REGEN_MAX. Pointing the
-          // regeneration at a new row instead (which is what
-          // happened while this item carried only a jobId) reset the
-          // counter every round and made the cap unreachable.
-          const attemptsSoFar = getDocumentAutoRegenAttempts(item.documentId)
-          if (attemptsSoFar >= AUTO_REGEN_MAX) {
-            // Cap reached: stop auto-looping. The document keeps its
-            // sub-80 verification_score, which is already what the
-            // user sees, so it is flagged for manual attention
-            // without needing a separate flag column.
+        case 'regenerate_section': {
+          if (!item.documentId || !item.sectionName) {
+            removeAIQueueItem(item.id)
             return
           }
-          const next = bumpDocumentAutoRegenAttempts(item.documentId)
-          // null, not 0: the document was deleted while the reviewer's
-          // LLM call was in flight. There is no budget to think about —
-          // there is no document left to rebuild — so the loop ends
-          // here. Reading that as 0 (fresh budget) queued a generation
-          // item for a deleted row, which then re-reviewed it.
-          if (next === null) return
-          if (next > AUTO_REGEN_MAX) return
-          if (epoch !== clearEpoch) return
-          enqueue({
-            type: doc.type === 'cv' ? 'generate_cv' : 'generate_cover_letter',
-            jobId: item.jobId,
-            // The document to rebuild, not just the job: the
-            // replacement has to BE this document for the loop to
-            // re-enter (and for the user's job to keep pointing at
-            // the reviewed, regenerated one).
-            documentId: item.documentId
-          })
-        }
-        break
-      }
-      case 'score_fit': {
-        // Lazy import of fitScorer keeps aiQueue.ts free of the heavier
-        // main-process module graph (which transitively pulls in
-        // jobSearch.ts, jobScraper.ts, browserScraper.ts, pdfTemplate,
-        // etc.) until the case actually fires. fitScorer also gives the
-        // function a stable home — main.ts's heavy import-time side
-        // effects make it hard to test scoreOneJobInBackground directly.
-        // scoreOneJobInBackground returns the updated job, or null when
-        // the job was deleted mid-run.
-        const { scoreOneJobInBackground, hasCurrentFitVerdict } = await import('./fitScorer')
-        // `maybeAutoEnqueueDocs` runs *inside* the call below, so a
-        // check after the await would be too late to stop it queueing
-        // document generation into a queue the user just cleared.
-        const updated = await scoreOneJobInBackground(
-          item.jobId,
-          () => epoch !== clearEpoch,
-          opts
-        )
-        if (!updated) {
+          await regenerateSection(item.documentId, item.sectionName, item.jobId, item.extraContext, undefined, opts)
           removeAIQueueItem(item.id)
-          return
+          break
         }
-        // "Did this row leave the job with a real score for the CV in
-        // force", asked of the row's own verdict fields and NOT of
-        // `score == null`.
-        //
-        // The difference is a laundering channel. `score` is a property of
-        // the JOB, so on any job that had already been scored once, every
-        // pass that produced nothing read back non-null — a genuine 429
-        // among them, which `scoreJobFit` deliberately answers with its
-        // heuristic fallback (a real verdict is still derivable) and which
-        // `scoreOneJobInBackground` therefore records as `fit_source:
-        // 'heuristic'` rather than throwing. The row was then deleted as
-        // though the scoring had happened, the score on the job was left at
-        // whatever the earlier pass wrote, and the bounded score_fit ladder
-        // — the mechanism that exists to retry exactly this — was never
-        // given the chance. It is the same defect the two rethrows above
-        // were added for, reached through the job row instead of through a
-        // thrown type.
-        //
-        // Throwing is what puts the row back on that ladder: the
-        // `score_fit` branch of the catch below gives it an attempt and a
-        // backoff, and `SCORE_FIT_ATTEMPTS` of those retire the row rather
-        // than loop.
-        //
-        // The cast is the pre-existing hole in `Settings`, which has never
-        // declared `cv_version` although the store has always carried it
-        // and four other call sites read it the same way
-        // (`fitAutoScore.ts:89`, `fitScorer.ts:190`, `jobSearch.ts:744`).
-        const cvVersion = (getSettings() as { cv_version?: number }).cv_version ?? 0
-        if (!hasCurrentFitVerdict(updated, cvVersion)) {
-          throw new Error(
-            updated.fit_last_error || 'LLM scorer fell back to heuristic (no score).'
+        case 'verify': {
+          if (!item.documentId) {
+            removeAIQueueItem(item.id)
+            return
+          }
+          const doc = getDocument(item.documentId)
+          if (!doc) {
+            removeAIQueueItem(item.id)
+            return
+          }
+          const result = await verifyDocumentContent(item.jobId, item.documentId, doc.type, opts)
+          removeAIQueueItem(item.id)
+          // P1.7 §2: review < PASSING_REVIEW_SCORE triggers one
+          // auto-regeneration of the SAME doc type, bounded by
+          // AUTO_REGEN_MAX attempts. A `skip` result (deleted document,
+          // parse failure, rate-limited) is NOT a failing review and
+          // must not feed the loop — callers already treat skip as
+          // "no review happened".
+          if (result.kind === 'review' && result.score < PASSING_REVIEW_SCORE) {
+            // The counter is read and bumped on the document the
+            // review just ran against. That is also the document the
+            // regeneration below REPLACES IN PLACE, so the budget
+            // carries across rounds: read 0 -> bump 1 -> rebuild the
+            // same row -> re-queue the review of that same row, until
+            // the counter reaches AUTO_REGEN_MAX. Pointing the
+            // regeneration at a new row instead (which is what
+            // happened while this item carried only a jobId) reset the
+            // counter every round and made the cap unreachable.
+            const attemptsSoFar = getDocumentAutoRegenAttempts(item.documentId)
+            if (attemptsSoFar >= AUTO_REGEN_MAX) {
+              // Cap reached: stop auto-looping. The document keeps its
+              // sub-80 verification_score, which is already what the
+              // user sees, so it is flagged for manual attention
+              // without needing a separate flag column.
+              return
+            }
+            const next = bumpDocumentAutoRegenAttempts(item.documentId)
+            // null, not 0: the document was deleted while the reviewer's
+            // LLM call was in flight. There is no budget to think about —
+            // there is no document left to rebuild — so the loop ends
+            // here. Reading that as 0 (fresh budget) queued a generation
+            // item for a deleted row, which then re-reviewed it.
+            if (next === null) return
+            if (next > AUTO_REGEN_MAX) return
+            if (epoch !== clearEpoch) return
+            enqueue({
+              type: doc.type === 'cv' ? 'generate_cv' : 'generate_cover_letter',
+              jobId: item.jobId,
+              // The document to rebuild, not just the job: the
+              // replacement has to BE this document for the loop to
+              // re-enter (and for the user's job to keep pointing at
+              // the reviewed, regenerated one).
+              documentId: item.documentId
+            })
+          }
+          break
+        }
+        case 'score_fit': {
+          // Lazy import of fitScorer keeps aiQueue.ts free of the heavier
+          // main-process module graph (which transitively pulls in
+          // jobSearch.ts, jobScraper.ts, browserScraper.ts, pdfTemplate,
+          // etc.) until the case actually fires. fitScorer also gives the
+          // function a stable home — main.ts's heavy import-time side
+          // effects make it hard to test scoreOneJobInBackground directly.
+          // scoreOneJobInBackground returns the updated job, or null when
+          // the job was deleted mid-run.
+          const { scoreOneJobInBackground, hasCurrentFitVerdict } = await import('./fitScorer')
+          // `maybeAutoEnqueueDocs` runs *inside* the call below, so a
+          // check after the await would be too late to stop it queueing
+          // document generation into a queue the user just cleared.
+          const updated = await scoreOneJobInBackground(
+            item.jobId,
+            () => epoch !== clearEpoch,
+            opts
           )
+          if (!updated) {
+            removeAIQueueItem(item.id)
+            return
+          }
+          // "Did this row leave the job with a real score for the CV in
+          // force", asked of the row's own verdict fields and NOT of
+          // `score == null`.
+          //
+          // The difference is a laundering channel. `score` is a property of
+          // the JOB, so on any job that had already been scored once, every
+          // pass that produced nothing read back non-null — a genuine 429
+          // among them, which `scoreJobFit` deliberately answers with its
+          // heuristic fallback (a real verdict is still derivable) and which
+          // `scoreOneJobInBackground` therefore records as `fit_source:
+          // 'heuristic'` rather than throwing. The row was then deleted as
+          // though the scoring had happened, the score on the job was left at
+          // whatever the earlier pass wrote, and the bounded score_fit ladder
+          // — the mechanism that exists to retry exactly this — was never
+          // given the chance. It is the same defect the two rethrows above
+          // were added for, reached through the job row instead of through a
+          // thrown type.
+          //
+          // Throwing is what puts the row back on that ladder: the
+          // `score_fit` branch of the catch below gives it an attempt and a
+          // backoff, and `SCORE_FIT_ATTEMPTS` of those retire the row rather
+          // than loop.
+          //
+          // The cast is the pre-existing hole in `Settings`, which has never
+          // declared `cv_version` although the store has always carried it
+          // and four other call sites read it the same way
+          // (`fitAutoScore.ts:89`, `fitScorer.ts:190`, `jobSearch.ts:744`).
+          const cvVersion = (getSettings() as { cv_version?: number }).cv_version ?? 0
+          if (!hasCurrentFitVerdict(updated, cvVersion)) {
+            throw new Error(
+              updated.fit_last_error || 'LLM scorer fell back to heuristic (no score).'
+            )
+          }
+          removeAIQueueItem(item.id)
+          break
         }
-        removeAIQueueItem(item.id)
-        break
-      }
-      case 'tailor_job_docs': {
-        // Dynamic import keeps the processor free of the heavier
-        // tailorJobDocs dependency (which in turn pulls in ai.ts's LLM
-        // call path) until the case actually fires. Mirrors the
-        // lazy-load pattern other optional call sites already use.
-        const { tailorJobDocsForJob } = await import('./tailorJobDocs')
-        const { refused } = await tailorJobDocsForJob(item.jobId, opts)
-        // Generation no longer sets status itself; refresh the
-        // doc-derived status (sourced <-> reviewing) after both docs land.
-        const { recomputeJobStatusFromDocs } = await import('./database')
-        recomputeJobStatusFromDocs(item.jobId)
-        removeAIQueueItem(item.id)
-        // P1.7 §1: enqueue the AI review for the documents we just
-        // generated. Doing it HERE (not at auto-enqueue time) is what
-        // makes generation and review sequential per job: the review
-        // item does not exist until generation has finished, so the
-        // queue cannot start reviewing a document that is still being
-        // written. Different jobs' items may still interleave.
-        //
-        // `listJobDocuments`, not `listDocuments`: the latter unions
-        // in the base CV, so this fan-out used to hand the user's
-        // master document to the LLM reviewer on every job's
-        // generation pass — uploading it to the provider, stamping it
-        // a verification_score it never asked for, and pushing it
-        // through the auto-regeneration counter (where a failing review
-        // regenerated a job's CV that was never derived from it).
-        // Reviewing the base CV is an explicit user action, not a side
-        // effect of generating documents for another job.
-        if (epoch !== clearEpoch) return
-        for (const doc of listJobDocuments(item.jobId)) {
-          enqueue({ type: 'verify', jobId: item.jobId, documentId: doc.id })
-        }
+        case 'tailor_job_docs': {
+          // Dynamic import keeps the processor free of the heavier
+          // tailorJobDocs dependency (which in turn pulls in ai.ts's LLM
+          // call path) until the case actually fires. Mirrors the
+          // lazy-load pattern other optional call sites already use.
+          const { tailorJobDocsForJob } = await import('./tailorJobDocs')
+          const { refused } = await tailorJobDocsForJob(item.jobId, opts)
+          // Generation no longer sets status itself; refresh the
+          // doc-derived status (sourced <-> reviewing) after both docs land.
+          const { recomputeJobStatusFromDocs } = await import('./database')
+          recomputeJobStatusFromDocs(item.jobId)
+          removeAIQueueItem(item.id)
+          // P1.7 §1: enqueue the AI review for the documents we just
+          // generated. Doing it HERE (not at auto-enqueue time) is what
+          // makes generation and review sequential per job: the review
+          // item does not exist until generation has finished, so the
+          // queue cannot start reviewing a document that is still being
+          // written. Different jobs' items may still interleave.
+          //
+          // `listJobDocuments`, not `listDocuments`: the latter unions
+          // in the base CV, so this fan-out used to hand the user's
+          // master document to the LLM reviewer on every job's
+          // generation pass — uploading it to the provider, stamping it
+          // a verification_score it never asked for, and pushing it
+          // through the auto-regeneration counter (where a failing review
+          // regenerated a job's CV that was never derived from it).
+          // Reviewing the base CV is an explicit user action, not a side
+          // effect of generating documents for another job.
+          if (epoch !== clearEpoch) return
+          for (const doc of listJobDocuments(item.jobId)) {
+            enqueue({ type: 'verify', jobId: item.jobId, documentId: doc.id })
+          }
 
-        // A lane the PROVIDER refused, when its sibling built. The row is
-        // retired either way — this one is the BOTH-documents unit and the
-        // document that landed is stored and, above, reviewed — so the
-        // refused lane is handed to the row that owns that single document.
-        // `generate_cv` / `generate_cover_letter` is what `ai:tailor` does
-        // with the same refusal from the renderer's Generate button, and
-        // the child's budget is its own (`RATE_LIMIT_ATTEMPTS` plus the
-        // `AUTO_REVIVE_MAX` revivals in `planDocUnit`), so this cannot
-        // become the unbounded lane the old swallowing was.
-        //
-        // `manual` is inherited, never invented: this row is a person's
-        // Quick Apply, and the child finishes the request they made, so it
-        // must keep every restart right that row had — including being
-        // ungated by `auto_queue_cv` / `auto_queue_cover_letter`, which is
-        // the whole meaning of `manual` in `enqueue`.
-        //
-        // `present` is NOT inherited, and it could not be: the parent spent
-        // its grant in the claim write above, before it ever reached this
-        // line, so there is nothing here to pass on. That is the property
-        // that makes presence safe to hold at all — every row a present row
-        // produces is born with no grant, so a single gesture cannot cascade
-        // into a chain of uncapped work. The child is a new piece of work
-        // with its own bounded ladder, and it waits on the budget like any
-        // other queued row.
-        //
-        // Only a REFUSAL is handed on. An ordinary failure is not owed
-        // anything here: it gets the ladder this row's own removal would
-        // have given it, and re-queueing it would spend on a posting the
-        // model has already refused.
-        if (refused === 'cv') {
-          enqueue({ type: 'generate_cv', jobId: item.jobId }, { manual: item.manualQueued === true })
-        } else if (refused === 'cover_letter') {
-          enqueue(
-            { type: 'generate_cover_letter', jobId: item.jobId },
-            { manual: item.manualQueued === true }
-          )
+          // A lane the PROVIDER refused, when its sibling built. The row is
+          // retired either way — this one is the BOTH-documents unit and the
+          // document that landed is stored and, above, reviewed — so the
+          // refused lane is handed to the row that owns that single document.
+          // `generate_cv` / `generate_cover_letter` is what `ai:tailor` does
+          // with the same refusal from the renderer's Generate button, and
+          // the child's budget is its own (`RATE_LIMIT_ATTEMPTS` plus the
+          // `AUTO_REVIVE_MAX` revivals in `planDocUnit`), so this cannot
+          // become the unbounded lane the old swallowing was.
+          //
+          // `manual` is inherited, never invented: this row is a person's
+          // Quick Apply, and the child finishes the request they made, so it
+          // must keep every restart right that row had — including being
+          // ungated by `auto_queue_cv` / `auto_queue_cover_letter`, which is
+          // the whole meaning of `manual` in `enqueue`.
+          //
+          // `present` is NOT inherited, and it could not be: the parent spent
+          // its grant in the claim write above, before it ever reached this
+          // line, so there is nothing here to pass on. That is the property
+          // that makes presence safe to hold at all — every row a present row
+          // produces is born with no grant, so a single gesture cannot cascade
+          // into a chain of uncapped work. The child is a new piece of work
+          // with its own bounded ladder, and it waits on the budget like any
+          // other queued row.
+          //
+          // Only a REFUSAL is handed on. An ordinary failure is not owed
+          // anything here: it gets the ladder this row's own removal would
+          // have given it, and re-queueing it would spend on a posting the
+          // model has already refused.
+          if (refused === 'cv') {
+            enqueue({ type: 'generate_cv', jobId: item.jobId }, { manual: item.manualQueued === true })
+          } else if (refused === 'cover_letter') {
+            enqueue(
+              { type: 'generate_cover_letter', jobId: item.jobId },
+              { manual: item.manualQueued === true }
+            )
+          }
+          break
         }
-        break
-      }
-      }
+        }
+      })
     })
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Unknown error'
