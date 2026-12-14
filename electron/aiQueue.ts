@@ -2138,3 +2138,15 @@ export function enqueue(
     ...(userIsPresent ? { userPresentAt: Date.now() } : {})
   })
 }
+
+/**
+ * Is a queued row being processed right now?
+ *
+ * `runningRowIds` is the live set the processor adds to before it starts a
+ * row and removes from when it ends, so this is the same fact the Retry
+ * button and the stranded branding read - not a second guess from a
+ * persisted status. The sidebar indicator asks it over a tiny IPC.
+ */
+export function isQueueProcessing(): boolean {
+  return runningRowIds.size > 0
+}

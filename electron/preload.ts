@@ -102,6 +102,7 @@ export interface Api {
   clearAllData: () => Promise<void>
   retrofitLocations: () => Promise<{ updated: number; total: number }>
   listAIQueue: () => Promise<QueueItemView[]>
+  aiQueueRunning: () => Promise<boolean>
   listBoards: () => Promise<{ name: string; useBrowser: boolean; enabled: boolean }[]>
   getBoardHealth: () => Promise<Record<string, number[]>>
   retryAIQueueItem: (id: number) => Promise<QueueItemView[]>
@@ -256,6 +257,7 @@ const api: Api = {
   clearAllData: () => ipcRenderer.invoke('db:clearAllData'),
   retrofitLocations: () => ipcRenderer.invoke('db:retrofitLocations'),
   listAIQueue: () => ipcRenderer.invoke('aiQueue:list'),
+  aiQueueRunning: () => ipcRenderer.invoke('aiQueue:running'),
   aiQueueBlocked: () => ipcRenderer.invoke('aiQueue:blocked'),
   providerSpend: () => ipcRenderer.invoke('ai:providerSpend'),
   listBoards: () => ipcRenderer.invoke('boards:list'),

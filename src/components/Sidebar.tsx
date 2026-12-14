@@ -33,6 +33,11 @@ export default function Sidebar({ current, onNavigate }: Props) {
   // resolution. Multiple concurrent clicks stack — the indicator stays
   // visible until the count returns to zero.
   const [fitPending, setFitPending] = useState(0)
+  // Whether the AI queue is processing a row right now. Polled like the scan
+  // status beside it: the queue lives in the main process with no push
+  // channel to the renderer, and a few seconds of lag is fine for an
+  // activity dot that stays on screen for minutes at a time.
+  const [queueRunning, setQueueRunning] = useState(false)
   const { open, hasUnread, readFailed } = useNotifications()
   const [collapsed, setCollapsed] = usePersistedState<boolean>('sidebarCollapsed', false)
 
@@ -41,6 +46,21 @@ export default function Sidebar({ current, onNavigate }: Props) {
     const check = () => {
       api.getScanStatus().then((s) => {
         if (mounted) setScanning(!!s.scanning)
+      }).catch(() => {})
+    }
+    check()
+    const interval = setInterval(check, 3000)
+    return () => {
+      mounted = false
+      clearInterval(interval)
+    }
+  }, [])
+
+  useEffect(() => {
+    let mounted = true
+    const check = () => {
+      api.aiQueueRunning().then((running) => {
+        if (mounted) setQueueRunning(!!running)
       }).catch(() => {})
     }
     check()
@@ -105,6 +125,17 @@ export default function Sidebar({ current, onNavigate }: Props) {
           >
             <span className="scan-pulse" />
             Scanning…
+          </div>
+        </Tooltip>
+      )}
+      {queueRunning && (
+        <Tooltip label="An AI queue job is running" disabled={!collapsed}>
+          <div
+            className="sidebar-scan-indicator"
+            onClick={() => onNavigate('queue')}
+          >
+            <span className="scan-pulse" />
+            Processing…
           </div>
         </Tooltip>
       )}

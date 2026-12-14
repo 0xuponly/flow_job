@@ -112,6 +112,10 @@ export interface Api {
   // blanked the title on all the OTHER rows. Typing the returns as the
   // view makes that shape a compile error instead.
   listAIQueue: () => Promise<QueueItemView[]>
+  // Whether a queued row is being processed right now, for the sidebar
+  // indicator. A boolean, not the queue: the poll runs every few seconds and
+  // only needs to know if anything is running.
+  aiQueueRunning: () => Promise<boolean>
   // One app-wide answer to "can this app spend a request at all?", not a
   // per-row flag: no provider being available is a property of the model
   // pool. See src/queueBlocked.ts for what it may and may not display.

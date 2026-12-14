@@ -15,6 +15,7 @@ const mockApi = {
   notificationsPurgeOldDismissed: vi.fn(),
   onNotificationsChanged: vi.fn(() => () => undefined),
   getScanStatus: vi.fn(),
+  aiQueueRunning: vi.fn(),
   openQuickAddWindow: vi.fn(),
 }
 
@@ -38,6 +39,7 @@ beforeEach(() => {
   mockApi.notificationsPurgeOldDismissed.mockResolvedValue({ deleted: 0 })
   mockApi.notificationsDismissMany.mockResolvedValue({ updated: 0 })
   mockApi.getScanStatus.mockResolvedValue({ scanning: false })
+  mockApi.aiQueueRunning.mockResolvedValue(false)
   // @ts-expect-error - test mock
   globalThis.window.api = mockApi
   localStorage.clear()
@@ -249,5 +251,24 @@ describe('the sidebar honours a request to open the notification center', () => 
     } finally {
       vi.restoreAllMocks()
     }
+  })
+})
+
+describe('the sidebar shows when the AI queue is running', () => {
+  it('shows a processing indicator while a queued job is running, and opens the queue', async () => {
+    mockApi.aiQueueRunning.mockResolvedValue(true)
+    const onNavigate = vi.fn()
+    renderSidebar({ onNavigate })
+
+    fireEvent.click(await screen.findByText('Processing…'))
+    expect(onNavigate).toHaveBeenCalledWith('queue')
+  })
+
+  it('shows nothing when the queue is idle', async () => {
+    mockApi.aiQueueRunning.mockResolvedValue(false)
+    renderSidebar()
+
+    await waitFor(() => expect(mockApi.aiQueueRunning).toHaveBeenCalled())
+    expect(screen.queryByText('Processing…')).toBeNull()
   })
 })
