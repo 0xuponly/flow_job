@@ -1781,7 +1781,12 @@ describe('queue items hold the AI operation slot', () => {
     mockedGetQueue.mockReturnValue([
       queueItem({ id: 1, type: 'generate_cv', jobId: 1, status: 'pending' })
     ] as never)
-    mockedTailor.mockImplementation(async ({ document_type }: { document_type: string }) => {
+    // `tailorDocument`, NOT `tailorJobDocsForJob`: a `generate_cv` row is
+    // handled by the former. Mocking the latter left the row's own work
+    // running against the default stub, so the marker this test looks for
+    // was never pushed — which is why the assertion below could afford to
+    // accept "the queue item never ran" and stay green.
+    mockedTailorDoc.mockImplementation(async ({ document_type }: { document_type: string }) => {
       order.push(`queue-${document_type}`)
       await new Promise((r) => setTimeout(r, 10))
       return { content: 'x', document_id: 1 } as never
@@ -1796,11 +1801,19 @@ describe('queue items hold the AI operation slot', () => {
     await processQueue()
     await competing
 
-    // The competing operation must be entirely before or entirely after
-    // the queue item's work, never inside it.
+    // BOTH halves have to be there. The old form of this assertion
+    // accepted `directAt === -1 || queueAt === -1`, which meant the test
+    // passed when the queue item never ran at all — so it proved nothing
+    // about interleaving, and it stayed green through the change that
+    // stopped the drain pass from launching a row whose slot the pool was
+    // busy with.
     const directAt = order.indexOf('direct-begin')
     const queueAt = order.findIndex((o) => o.startsWith('queue-'))
-    expect(directAt === -1 || queueAt === -1 || directAt < queueAt || directAt > queueAt).toBe(true)
+    expect(directAt, 'the direct operation ran').not.toBe(-1)
+    expect(queueAt, 'the queue item ran').not.toBe(-1)
+    // The competing operation must be entirely before or entirely after
+    // the queue item's work, never inside it.
+    expect(directAt < queueAt || directAt > queueAt).toBe(true)
   })
 
   it('completes a queue item without deadlocking on the slot', async () => {
@@ -1971,5 +1984,154 @@ describe('concurrent queue dispatch and target locks', () => {
     release()
     await waitForQueueIdle()
     expect(mockedRemove).toHaveBeenCalled()
+  })
+
+  it('a tick tops the pool up as each row settles, so a backlog drains without the next tick', async () => {
+    // The 30s interval must not be the only thing that launches work. At
+    // the shipped default capacity of 1 a tick launches ONE row and
+    // returns, so a backlog of sixty rows cleared at one row per 30s —
+    // half an hour of waiting for work that was ready to run. The row
+    // that settles frees a slot, and that is the moment the next row is
+    // launched.
+    //
+    // The point of the assertion is that it happens WITHOUT the interval:
+    // the test never advances a clock and never waits 30s, so the only
+    // thing that can have launched rows two and three is the settle.
+    setAiOperationConcurrencyForTests(1)
+    mockedGetQueue.mockReturnValue([
+      queueItem({ id: 1, type: 'generate_cv', jobId: 1, status: 'pending' }),
+      queueItem({ id: 2, type: 'generate_cv', jobId: 2, status: 'pending' }),
+      queueItem({ id: 3, type: 'generate_cv', jobId: 3, status: 'pending' })
+    ] as never)
+    mockedTailorDoc.mockImplementation(async () => {
+      await new Promise((r) => setTimeout(r, 5))
+      return { content: 'x', document_id: 1 } as never
+    })
+
+    await tickQueue()
+    // One row: the pool's capacity is one, and the tick does not wait.
+    expect(mockedTailorDoc).toHaveBeenCalledTimes(1)
+
+    // `waitForQueueIdle` is the only thing that waits, and it must see
+    // every row the top-ups launched: the settle asks for the next row
+    // BEFORE the map can look empty to a waiter.
+    await waitForQueueIdle()
+
+    expect(mockedTailorDoc).toHaveBeenCalledTimes(3)
+  })
+
+  it('a tick that finds the pool busy still launches the row, so the backlog is not dropped', async () => {
+    // The pool is held by something this dispatcher did not launch — a
+    // direct renderer action. A tick that refuses to launch leaves the row
+    // pending, and the next tick 30s later is the only thing that will
+    // pick it up. Launching it anyway is safe: the pool queues the row
+    // and runs it as soon as the slot frees.
+    setAiOperationConcurrencyForTests(1)
+    mockedGetQueue.mockReturnValue([
+      queueItem({ id: 1, type: 'generate_cv', jobId: 1, status: 'pending' })
+    ] as never)
+    mockedTailorDoc.mockImplementation(async () => ({ content: 'x', document_id: 1 } as never))
+
+    let releaseDirect!: () => void
+    const directHold = new Promise<void>((r) => {
+      releaseDirect = r
+    })
+    const direct = withAiOperation(async () => {
+      await directHold
+    })
+
+    await tickQueue()
+    // The row is claimed and queued in the pool even though the pool was
+    // full: the queue item's own work has not run yet, but it WILL.
+    expect(mockedUpdate).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({ status: 'processing' })
+    )
+
+    releaseDirect()
+    await direct
+    await waitForQueueIdle()
+    expect(mockedTailorDoc).toHaveBeenCalledTimes(1)
+  })
+
+  it('processQueue still runs a due row when the pool is held by a direct operation', async () => {
+    // The drain contract: every due row in the snapshot is processed once
+    // before the call returns. Refusing to launch because the pool is
+    // full breaks it — the row is never claimed, never enqueued, never
+    // run, and the pass returns having done nothing.
+    //
+    // The old serial pass had no such case: it awaited each row in turn
+    // and the POOL queued the row when the pool was full, so the row was
+    // claimed and ran as soon as the slot freed.
+    setAiOperationConcurrencyForTests(1)
+    mockedGetQueue.mockReturnValue([
+      queueItem({ id: 1, type: 'generate_cv', jobId: 1, status: 'pending' })
+    ] as never)
+    mockedTailorDoc.mockImplementation(async () => ({ content: 'x', document_id: 1 } as never))
+
+    let releaseDirect!: () => void
+    const directHold = new Promise<void>((r) => {
+      releaseDirect = r
+    })
+    const direct = withAiOperation(async () => {
+      await directHold
+    })
+
+    const pass = processQueue()
+    // Let the pass reach the point where it finds the pool busy.
+    await new Promise((r) => setTimeout(r, 10))
+    expect(mockedTailorDoc).not.toHaveBeenCalled()
+
+    releaseDirect()
+    await pass
+    await direct
+
+    expect(mockedTailorDoc).toHaveBeenCalledTimes(1)
+  })
+
+  it('the drain loop refills a freed slot without waiting for the whole pool to drain', async () => {
+    // With capacity 2 and three due rows the third row must start as soon
+    // as EITHER of the first two settles — not after BOTH have. The
+    // difference is the pool sitting half-empty for the tail of the pass.
+    setAiOperationConcurrencyForTests(2)
+    const started: number[] = []
+    const finished: number[] = []
+    let releaseFirst!: () => void
+    let releaseSecond!: () => void
+    const firstHold = new Promise<void>((r) => {
+      releaseFirst = r
+    })
+    const secondHold = new Promise<void>((r) => {
+      releaseSecond = r
+    })
+    mockedGetQueue.mockReturnValue([
+      queueItem({ id: 1, type: 'generate_cv', jobId: 1, status: 'pending' }),
+      queueItem({ id: 2, type: 'generate_cv', jobId: 2, status: 'pending' }),
+      queueItem({ id: 3, type: 'generate_cv', jobId: 3, status: 'pending' })
+    ] as never)
+    mockedTailorDoc.mockImplementation(async ({ job_id }: { job_id: number }) => {
+      started.push(job_id)
+      if (job_id === 1) await firstHold
+      if (job_id === 2) await secondHold
+      finished.push(job_id)
+      return { content: 'x', document_id: 1 } as never
+    })
+
+    const pass = processQueue()
+    await new Promise((r) => setTimeout(r, 10))
+    // Two rows in flight, the third waiting for a slot.
+    expect(started).toEqual([1, 2])
+
+    // The FIRST row settles. The freed slot must take the third row
+    // immediately — while the second row is still running.
+    releaseFirst()
+    await new Promise((r) => setTimeout(r, 10))
+    expect(started).toEqual([1, 2, 3])
+    // The second row has NOT finished: the third row did not wait for it.
+    expect(finished).not.toContain(2)
+
+    releaseSecond()
+    await pass
+    expect(finished).toEqual(expect.arrayContaining([1, 2, 3]))
   })
 })

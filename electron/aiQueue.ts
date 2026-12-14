@@ -1256,24 +1256,52 @@ let passInFlight = false
 const activeOperations = new Map<number, Promise<void>>()
 
 /**
- * How many AI operations are running, and how many may run at once.
+ * Which path launched a row.
  *
- * This is the pool's own answer, and it is read defensively. A test
- * suite that replaces the `./ai` module wholesale — rather than
- * spreading the real one — has no `aiOperationSlots` to give, and
- * reading a missing export throws. The dispatcher must not fail for
- * want of an introspection helper, so the fallback is capacity 1 with
- * the dispatcher's own in-flight count as the active count: one
- * operation at a time, which is the pool's own default and the queue's
- * historical behaviour.
+ * The two paths want different things when the row settles. A DRAIN row
+ * settles inside `processQueue`'s own loop, which launches the next due
+ * item itself — so a settle must not also ask for a top-up, or the drain
+ * would start processing follow-up rows inside the pass and change what
+ * `processQueue` means. A TICK row settles with nothing else driving the
+ * queue until the next 30s tick, so its settle is the signal to launch
+ * the next due item right away.
  */
-function poolSlots(): { active: number; capacity: number } {
-  try {
-    return aiOperationSlots()
-  } catch {
-    return { active: activeOperations.size, capacity: 1 }
-  }
+type LaunchOrigin = 'drain' | 'tick'
+
+/**
+ * The due rows a tick snapshotted, kept past the tick that took it.
+ *
+ * A tick launches into the pool's free slots and returns, so the rows it
+ * did NOT launch are still waiting — and the only thing that would launch
+ * them is the next tick, 30 seconds away. At the shipped default capacity
+ * of 1 that turns a backlog of sixty rows into thirty minutes of waiting.
+ *
+ * So the tick's own list is kept here, with the index of the next row it
+ * has not launched. A row that settles asks for the next one, and the
+ * index moves forward — so a row is launched at most once per tick, which
+ * is the same once-only guarantee the drain path gets from its own
+ * snapshot.
+ *
+ * The list is the tick's SNAPSHOT, not a fresh read of the store, and that
+ * is deliberate. A fresh read would relaunch rows the store still lists as
+ * pending after they have already run — a row whose store write has not
+ * landed yet, or a store that has not been updated — and the launch would
+ * spend a second attempt on work that was already done. The snapshot can
+ * only name each row once.
+ */
+interface TickBacklog {
+  ordered: AIQueueItem[]
+  index: number
+  epoch: number
 }
+
+/**
+ * The most recent tick's backlog, if it still has rows to launch.
+ *
+ * Replaced by each new tick, so a settle always tops up against the
+ * freshest list of what is waiting.
+ */
+let currentTickBacklog: TickBacklog | null = null
 
 /**
  * Start one queue item without waiting for it.
@@ -1291,7 +1319,7 @@ function poolSlots(): { active: number; capacity: number } {
  * three rows returns while all three are still running, so the report
  * has to happen when the LAST row settles, not when the pass ends.
  */
-function launchItem(item: AIQueueItem, epoch: number): void {
+function launchItem(item: AIQueueItem, epoch: number, origin: LaunchOrigin): void {
   if (activeOperations.has(item.id)) return
   const run = processItem(item, epoch)
     .catch((err) => {
@@ -1304,6 +1332,13 @@ function launchItem(item: AIQueueItem, epoch: number): void {
       if (activeOperations.size === 0) {
         reportStalledQueue(Date.now(), PROVIDER_REPROBE_CAP_MS)
       }
+      // The tick path has no loop of its own: it launched into the pool's
+      // free slots and returned, and nothing would launch the NEXT due row
+      // until the next 30s tick — so at the shipped default capacity of 1
+      // a backlog of sixty rows would take thirty minutes to clear. A
+      // settled tick row is the moment a slot is free again, so it is the
+      // moment to launch the next one.
+      if (origin === 'tick') requestTickTopUp()
     })
   activeOperations.set(item.id, run)
 }
@@ -1443,7 +1478,8 @@ export async function processQueue(): Promise<void> {
 }
 
 // The 30s interval uses this: a tick dispatches work into free pool slots
-// and returns immediately; the next tick tops up the pool.
+// and returns immediately; a row that settles tops the pool up again, and
+// the next tick tops it up after that.
 //
 // The distinction from `processQueue` matters because the poll interval
 // is shorter than a pass's work at capacity > 1. A tick that waited for
@@ -1468,6 +1504,111 @@ async function runPassGuarded(drain: boolean): Promise<void> {
     // Released even on throw, or one bad pass would wedge the queue
     // for the rest of the process's life.
     passInFlight = false
+    // A settle that asked for a top-up while this pass held the guard was
+    // parked rather than dropped — the pass that was in flight may already
+    // have launched the row it wanted, or may not have. Re-running the top-up
+    // now is the cheap way to be sure: it takes a fresh snapshot, so it
+    // launches only rows that are genuinely still pending and due.
+    if (tickTopUpPending) {
+      tickTopUpPending = false
+      requestTickTopUp()
+    }
+  }
+}
+
+/**
+ * Whether a top-up was asked for while a pass held the guard.
+ *
+ * A settle can land while a pass is in flight — a tick-launched row
+ * settling while a drain pass runs, or two ticks overlapping. The request
+ * cannot be acted on then (the pass owns the store for the tick), so it is
+ * recorded here and replayed when the pass releases the guard. Dropping it
+ * instead would lose the top-up entirely, and the queue would wait for the
+ * next 30s tick for a slot that had been free for the whole time.
+ */
+let tickTopUpPending = false
+
+/**
+ * Whether a top-up is running right now.
+ *
+ * A top-up launches rows, and a row that settles asks for another top-up.
+ * Without this the two would call each other, and a row that settles
+ * immediately would chain top-ups. The flag does not lose the request:
+ * a top-up that arrives while one is running is parked in
+ * `tickTopUpPending` and replayed when this one finishes.
+ */
+let tickTopUpRunning = false
+
+/**
+ * Ask for the next due row to be launched into a free slot.
+ *
+ * Called when a tick-launched row settles. It does the work SYNCHRONOUSLY
+ * up to the point of the launch: the row it launches is claimed and entered
+ * into `activeOperations` before this returns, so a waiter that checks
+ * `activeOperations` right after the settle sees the new row rather than an
+ * empty map and concluding the queue is done.
+ */
+function requestTickTopUp(): void {
+  // A pass owns the store for the tick; a top-up now would race it.
+  if (passInFlight) {
+    tickTopUpPending = true
+    return
+  }
+  if (tickTopUpRunning) {
+    tickTopUpPending = true
+    return
+  }
+  try {
+    runTickTopUp()
+  } catch (err) {
+    // A top-up must never take the queue down with it: the 30s tick is
+    // still there, and it will pick the backlog up.
+    log.ai.error(
+      `aiQueue: tick top-up failed: ${err instanceof Error ? err.message : String(err)}`
+    )
+  }
+}
+
+/**
+ * Launch the next due row from the tick's backlog, once.
+ *
+ * This is the tick's job, done on demand rather than on the next 30s
+ * boundary. It walks the backlog's index forward — so each row is launched
+ * at most once — and launches into whatever room the pool has.
+ *
+ * When the pool is full and nothing of ours is running, the next row is
+ * launched anyway: the pool queues it, and it runs when a slot frees. That
+ * is the same thing the old serial pass did (it awaited each row in turn,
+ * and the pool queued the row when the pool was full), and it is what keeps
+ * a row from being dropped on the floor when something else holds the slot.
+ */
+function runTickTopUp(): void {
+  tickTopUpRunning = true
+  try {
+    const backlog = currentTickBacklog
+    if (!backlog) return
+    while (backlog.index < backlog.ordered.length) {
+      // A clear mid-backlog invalidates everything the tick snapshotted.
+      if (backlog.epoch !== clearEpoch) return
+      const { active, capacity } = aiOperationSlots()
+      if (active >= capacity && activeOperations.size > 0) {
+        // The pool is full with work of OURS: wait for a slot rather than
+        // queueing behind it. The next settle will ask for a top-up again.
+        return
+      }
+      const item = backlog.ordered[backlog.index++]
+      if (activeOperations.has(item.id)) continue
+      launchItem(item, backlog.epoch, 'tick')
+      // One at a time: the settle of the row just launched is what asks
+      // for the next one, which is what keeps the pool's queue short.
+      return
+    }
+  } finally {
+    tickTopUpRunning = false
+    if (tickTopUpPending) {
+      tickTopUpPending = false
+      requestTickTopUp()
+    }
   }
 }
 
@@ -1605,6 +1746,28 @@ async function runPassBodyInner(queue: AIQueueItem[], now: number, drain: boolea
   const epoch = clearEpoch
   const ordered = pickOrder(due)
   let index = 0
+  const origin: LaunchOrigin = drain ? 'drain' : 'tick'
+  // The tick keeps its snapshot past the tick that took it, so a row that
+  // settles can ask for the next one to be launched immediately instead of
+  // waiting for the next 30s boundary. The drain path does not: it has a
+  // loop of its own, and a second launcher would process follow-up rows
+  // inside the pass and change what `processQueue` means.
+  //
+  // A drain pass INVALIDATES the tick's backlog. The two hold different
+  // snapshots of the same queue, and the drain's is the authoritative one
+  // for the duration: leaving the tick's list alive would let a settle
+  // top it up with a row the drain had already run, spending a second
+  // attempt on work that was already done.
+  //
+  // The backlog's index IS the pass's index — one counter, two readers —
+  // so a settle that lands mid-launch cannot see a stale position and
+  // relaunch a row that is already running.
+  const backlog: TickBacklog = { ordered, index: 0, epoch }
+  if (drain) {
+    currentTickBacklog = null
+  } else {
+    currentTickBacklog = backlog
+  }
   // Launch rows into the pool's free slots instead of awaiting each one
   // in turn. The pool is the bound: at capacity 1 this launches exactly
   // one row at a time, which is the historical behaviour, and at capacity
@@ -1613,23 +1776,92 @@ async function runPassBodyInner(queue: AIQueueItem[], now: number, drain: boolea
     while (index < ordered.length) {
       // A clear mid-pass invalidates everything this pass snapshotted.
       if (epoch !== clearEpoch) return
-      const { active, capacity } = poolSlots()
+      const { active, capacity } = aiOperationSlots()
       if (active >= capacity) return
       const item = ordered[index++]
+      backlog.index = index
       if (activeOperations.has(item.id)) continue
-      launchItem(item, epoch)
+      launchItem(item, epoch, origin)
     }
   }
+  /**
+   * Launch the next due row even though the pool is full.
+   *
+   * The pool queues whatever it cannot admit right now, so a row launched
+   * into a full pool is claimed, enqueued into the pool's own background
+   * queue, and run as soon as a slot frees. That is what the old serial
+   * pass did — it awaited each row in turn, and the pool queued the row
+   * when the pool was full — and it is what keeps a row from being
+   * dropped on the floor when something else holds the slot.
+   *
+   * Only safe when NOTHING of ours is running: otherwise the row would
+   * queue behind our own work and the pool's queue would grow for no
+   * reason. The caller checks that.
+   */
+  const launchNextForced = (): boolean => {
+    if (index >= ordered.length) return false
+    const item = ordered[index++]
+    backlog.index = index
+    if (activeOperations.has(item.id)) return false
+    launchItem(item, epoch, origin)
+    return true
+  }
   launchWhileRoom()
-  if (!drain) return
+  if (!drain) {
+    // The tick's own launch is into the pool's free slots, and a tick that
+    // finds the pool full would otherwise leave the row waiting for the
+    // next 30s tick. Launching it anyway is safe — the pool queues it —
+    // and it means the backlog does not stall behind whatever else is
+    // holding the slot.
+    if (index < ordered.length && activeOperations.size === 0) {
+      launchNextForced()
+    }
+    return
+  }
   // Exported `processQueue()` keeps the historical one-call-drains-a-pass
-  // semantics for tests and callers. Each freed slot launches the next
-  // due item until the snapshot has been processed once.
+  // semantics for tests and callers: every due row in this snapshot is
+  // processed exactly once before the call returns.
+  //
+  // The loop launches into whatever room the pool has at the top of every
+  // iteration, so a slot that frees while another row is still running is
+  // refilled immediately rather than waiting for the whole pool to drain.
+  // With capacity 2 and three due rows that is the difference between the
+  // third row starting as soon as EITHER of the first two settles, and it
+  // starting only after BOTH have.
   while (index < ordered.length) {
-    if (epoch !== clearEpoch) return
+    if (epoch !== clearEpoch) {
+      // A clear landed mid-pass. The rows this pass launched are still
+      // running, and `processQueue` is documented to wait for the work it
+      // launched — so wait for them here rather than returning with work
+      // still in flight. Their follow-up work is suppressed by the epoch
+      // checks inside `processItem`, so waiting costs nothing but honesty
+      // about what the call means.
+      await waitForQueueIdle()
+      return
+    }
+    launchWhileRoom()
+    if (index < ordered.length && activeOperations.size === 0) {
+      // The pool is full but NOTHING of ours is running: the slot is held
+      // by an operation this dispatcher did not launch — a direct renderer
+      // action, or a row another pass is running.
+      //
+      // The old serial pass had no such case: it awaited each row in
+      // turn, and `processItem`'s `withAiOperation` call was QUEUED by the
+      // pool when the pool was full, so the row was claimed, enqueued and
+      // run as soon as the slot freed. Skipping it instead — which is what
+      // refusing to launch does — silently drops the row: the pass returns
+      // having done nothing, and the row is still pending. So the row is
+      // claimed and launched here regardless: the pool queues it, and it
+      // runs when the slot frees.
+      launchNextForced()
+    }
     if (activeOperations.size === 0) {
-      launchWhileRoom()
-      if (activeOperations.size === 0) break
+      // Nothing of ours is running and nothing was launched, so there is
+      // nothing to wait for. The snapshot had no launchable row left, or
+      // every remaining row was already claimed by somebody else (the
+      // `activeOperations.has` check). Either way there is no work to wait
+      // on, and spinning on an empty race would hang the pass.
+      break
     }
     await Promise.race(
       Array.from(activeOperations.values()).map((p) => p.then(() => undefined, () => undefined))

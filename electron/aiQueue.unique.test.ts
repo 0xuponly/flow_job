@@ -103,6 +103,14 @@ vi.mock('./ai', () => {
   class ProviderCooldownError extends RateLimitError {}
   return {
     withAiOperation: (fn: () => unknown) => fn(),
+    // The dispatcher's own bound: how many operations are running and how
+    // many may run at once. The dispatcher reads it directly — it is the
+    // pool's own answer, and the pool is what bounds concurrency — so a
+    // wholesale `./ai` mock that omitted it would make every pass throw on
+    // a missing export. Capacity 1 with nothing active is the pool's own
+    // default, so the drain path here behaves exactly as it does in
+    // production at the shipped default.
+    aiOperationSlots: () => ({ active: 0, capacity: 1 }),
     verifyDocumentContent: vi.fn(async () => ({ kind: 'review', score: 90, passed: true, feedback: '', rules: [] })),
     tailorDocument: vi.fn(async () => ({ content: 'x', document_id: 1 })),
     regenerateSection: vi.fn(async () => 'x'),
