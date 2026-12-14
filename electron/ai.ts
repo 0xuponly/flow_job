@@ -474,6 +474,16 @@ interface ModelHealth {
   nextAvailableAt: number
   consecutiveFailures: number
   circuitOpenUntil: number
+  /**
+   * Monotonic counter of failures recorded for this model.
+   *
+   * A request captures the epoch it started under, and a success is only
+   * allowed to clear the health entry if the epoch it captured is still the
+   * current one. Without it, a slow success that lands AFTER a newer failure
+   * erases that failure's cooldown — the model looks healthy precisely
+   * because a concurrent request of its own just failed.
+   */
+  failureEpoch: number
 }
 
 const modelHealth = new Map<string, ModelHealth>()
@@ -910,7 +920,8 @@ function getHealth(model: ApiModelConfig): ModelHealth {
   return modelHealth.get(modelKey(model)) ?? {
     nextAvailableAt: 0,
     consecutiveFailures: 0,
-    circuitOpenUntil: 0
+    circuitOpenUntil: 0,
+    failureEpoch: 0
   }
 }
 
@@ -982,8 +993,24 @@ export function providerAvailability(now: number = Date.now()): ProviderAvailabi
   return { blocked: true, nextAvailableAt: earliest, eligibleCount: models.length }
 }
 
-function recordModelSuccess(model: ApiModelConfig): void {
-  modelHealth.delete(modelKey(model))
+/**
+ * Clear a model's health entry after a successful request.
+ *
+ * `startEpoch` is the failure epoch the request captured when it was
+ * ISSUED. A success only clears the entry if no failure has been recorded
+ * since then: with concurrent requests to the same provider, a slow
+ * success can land after a newer 429, and clearing then would erase the
+ * cooldown the provider just handed us — the model would look healthy
+ * because a concurrent request of its own had just failed.
+ *
+ * A missing entry is a no-op (nothing to clear), and an entry whose epoch
+ * differs is left untouched, so the newer health state wins.
+ */
+function recordModelSuccess(model: ApiModelConfig, startEpoch: number): void {
+  const key = modelKey(model)
+  const current = modelHealth.get(key)
+  if (current && current.failureEpoch !== startEpoch) return
+  modelHealth.delete(key)
 }
 
 const MAX_429_BACKOFF_MS = 10 * 60 * 1000
@@ -1050,6 +1077,9 @@ function recordModelFailure(
   const key = modelKey(model)
   const health = getHealth(model)
   health.consecutiveFailures++
+  // Every failure bumps the epoch, so a success issued under an older epoch
+  // can tell that this failure is newer than it is and decline to clear it.
+  health.failureEpoch++
 
   if (statusCode === 429) {
     const backoff = Math.min(15000 * 2 ** (health.consecutiveFailures - 1), MAX_429_BACKOFF_MS)
@@ -1072,8 +1102,23 @@ function recordModelFailure(
   modelHealth.set(key, health)
 }
 
-function coalesceKey(systemPrompt: string, userPrompt: string, temperature: number, maxTokens: number | undefined): string {
-  return `${hashString(systemPrompt)}:${hashString(userPrompt)}:${temperature}:${maxTokens ?? 'provider-default'}`
+/**
+ * The identity of a request for coalescing purposes.
+ *
+ * Two concurrent calls share one in-flight request when this key matches.
+ * The reasoning effort is part of it because the effort bound changes the
+ * request BODY: two callers asking the same question at different efforts
+ * are asking for different answers, and sharing one response would hand
+ * the second caller the first caller's answer.
+ */
+function coalesceKey(
+  systemPrompt: string,
+  userPrompt: string,
+  temperature: number,
+  maxTokens: number | undefined,
+  reasoningEffort?: string
+): string {
+  return `${hashString(systemPrompt)}:${hashString(userPrompt)}:${temperature}:${maxTokens ?? 'provider-default'}:${reasoningEffort ?? 'provider-default'}`
 }
 
 const inFlightRequests = new Map<string, Promise<CallAIResult>>()
@@ -1101,6 +1146,12 @@ async function tryModels(
   let content: string | null = null
   let modelUsed: string | null = null
   let rateLimited = false
+  // The failure epoch this attempt was issued under. Captured INSIDE the
+  // gate callback (after the request is counted, immediately before it is
+  // issued) because concurrent requests to the same provider are in flight
+  // at the same time: the epoch has to be the one this attempt saw, not
+  // the one the caller saw before it queued.
+  let healthEpoch = 0
   const errors: string[] = []
   let validationFailures = 0
   const attempted: string[] = []
@@ -1170,7 +1221,7 @@ async function tryModels(
       const attemptStart = await requestGate.run(
         provider,
         async (): Promise<
-          { kind: 'skip' } | { kind: 'cap' } | { kind: 'response'; response: Response }
+          { kind: 'skip' } | { kind: 'cap' } | { kind: 'response'; response: Response; healthEpoch: number }
         > => {
           // Re-checked AFTER the gate wait: another request in this bucket
           // may have recorded a 429/5xx while this one was queued. Skipping
@@ -1188,6 +1239,11 @@ async function tryModels(
             }
           }
           countProviderCall(provider, manual)
+          // Captured here, at the moment the request is actually issued: a
+          // failure recorded by a concurrent request after this point is
+          // NEWER than this attempt, and the success path below must not
+          // clear that failure's cooldown.
+          const healthEpoch = getHealth(model).failureEpoch
           if (process.env.FLOW_JOB_DEBUG_AI === '1') {
             log.ai.info(
               `[ai] request-gate bucket=${provider} inFlight=${requestGate.inFlight(provider)} limit=${MAX_IN_FLIGHT_PER_BUCKET}`
@@ -1228,7 +1284,7 @@ async function tryModels(
                 ...(requestEffort ? { reasoning_effort: requestEffort } : {})
               })
             })
-            return { kind: 'response', response: res }
+            return { kind: 'response', response: res, healthEpoch }
           } finally {
             clearTimeout(timer)
             if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort)
@@ -1240,6 +1296,7 @@ async function tryModels(
         continue
       }
       if (attemptStart.kind === 'cap') continue
+      healthEpoch = attemptStart.healthEpoch
       const response = attemptStart.response
       if (response.ok) {
         const data = (await response.json()) as {
@@ -1356,7 +1413,7 @@ async function tryModels(
         }
         if (content) {
           modelUsed = model.name || model.model
-          recordModelSuccess(model)
+          recordModelSuccess(model, healthEpoch)
           // One line per answered request, alongside the failure lines: the
           // log used to record only what went wrong, so "did the AI run at
           // all, and on which model" was unanswerable from it. Shape and
@@ -1638,7 +1695,7 @@ export async function callAI(
   }
 
   const maxTokens = getMaxTokens()
-  const key = coalesceKey(systemPrompt, userPrompt, temperature, maxTokens)
+  const key = coalesceKey(systemPrompt, userPrompt, temperature, maxTokens, opts?.reasoningEffort)
   const existing = inFlightRequests.get(key)
   if (existing) {
     // Coalescing cannot honor per-call excludeModelIds — two concurrent

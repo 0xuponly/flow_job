@@ -2630,3 +2630,51 @@ describe('OpenCode Go requests', () => {
     expect(headers['x-opencode-session']).toBeUndefined()
   })
 })
+
+describe('concurrent-request health and coalescing', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    resetModelHealth()
+    resetProviderSpend()
+    vi.spyOn(database, 'listApiModels').mockReturnValue([
+      { id: 'm1', name: 'a', enabled: true, base_url: 'https://openrouter.ai', model: 'a', api_key: 'k' } as any
+    ])
+  })
+
+  it('a late success does not clear a newer 429 cooldown', async () => {
+    const fetchMock = vi.fn()
+      .mockImplementationOnce(async () => {
+        await new Promise((r) => setTimeout(r, 10))
+        return new Response('429', { status: 429 })
+      })
+      .mockImplementationOnce(async () => {
+        await new Promise((r) => setTimeout(r, 40))
+        return new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), { status: 200 })
+      })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const failing = callAI('sys', 'one').catch((e) => e)
+    const succeeding = callAI('sys', 'two')
+    await expect(succeeding).resolves.toMatchObject({ content: 'ok' })
+    await failing
+    await expect(callAI('sys', 'three')).rejects.toThrow()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not coalesce requests with different reasoning effort', async () => {
+    const efforts: string[] = []
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string)
+      efforts.push(body.reasoning_effort)
+      return new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await Promise.all([
+      callAI('sys', 'same', 0.7, undefined, undefined, undefined, undefined, { reasoningEffort: 'low' }),
+      callAI('sys', 'same', 0.7, undefined, undefined, undefined, undefined, { reasoningEffort: 'high' })
+    ])
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(efforts.sort()).toEqual(['high', 'low'])
+  })
+})
