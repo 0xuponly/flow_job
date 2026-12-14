@@ -209,25 +209,40 @@ describe('NotificationDrawer panel tabs', () => {
     expect(await screen.findByText(/processing/i)).toBeInTheDocument()
   })
 
-  it('shows the failure reason for a failed task', async () => {
+  it('shows a concise failure line for a failed task, not the provider error dump', async () => {
+    // The stored error is the aggregated dump of every model tried. It is
+    // the row's record of why and the log has the detail, but it is not
+    // something a user can act on: the status line says what happened, the
+    // Retry button is what they can do about it.
     mockApi.listAIQueue.mockResolvedValue([
-      item({ id: 1, status: 'failed', attempts: 3, autoRevives: 3, lastError: 'rate limited' })
+      item({
+        id: 1,
+        status: 'failed',
+        attempts: 3,
+        autoRevives: 3,
+        lastError: 'Tailored cv failed validation: All 10 configured AI models failed — errors: DeepSeek V4.1 Flash: rate limited (429)'
+      })
     ])
     await openDrawer()
     await showQueueTab()
     expect(await screen.findByText(/failed \(3 attempts\)/i)).toBeInTheDocument()
-    expect(screen.getByText(/rate limited/i)).toBeInTheDocument()
+    expect(screen.queryByText(/configured AI models failed/i)).toBeNull()
+    expect(screen.queryByText(/rate limited/i)).toBeNull()
+    expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
   })
 
-  it('only offers Retry for a failed task', async () => {
+  it('offers Retry for a failed task and for a waiting one that carries an error', async () => {
     mockApi.listAIQueue.mockResolvedValue([
       item({ id: 1, type: 'verify', jobId: 1, status: 'failed', autoRevives: 3 }),
+      // Nothing went wrong yet: no button.
       item({ id: 2, type: 'verify', jobId: 2, status: 'pending' }),
+      // Parked or waiting after an error: the user can re-ask for it now.
+      item({ id: 3, type: 'verify', jobId: 3, status: 'pending', lastError: 'All configured AI models are rate limited' })
     ])
     await openDrawer()
     await showQueueTab()
     await screen.findByText(/failed/i)
-    expect(screen.getAllByRole('button', { name: /retry/i })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: /retry/i })).toHaveLength(2)
   })
 
   it('retrying a failed task calls the retry API and refreshes the list', async () => {

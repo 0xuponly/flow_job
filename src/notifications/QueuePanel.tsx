@@ -71,6 +71,13 @@ function jobLine(item: QueueItemView): string {
  *
  * A `failed` row always may — that has been the button's whole contract.
  *
+ * A WAITING row that carries an error may too. `lastError` on a `pending`
+ * row means something went wrong and it is now parked on the provider's
+ * clock or waiting out a backoff, and the user's only other option is to
+ * sit through it. Retry gives the row a manual grant: it runs now, once,
+ * and is capped again afterwards. A pending row with no error gets no
+ * button, because there is nothing to retry.
+ *
  * A STRANDED row may too, and that is the case this file exists for. A
  * crash leaves its row `processing` with nothing running; the app
  * deliberately does not resume it when the relevant Auto-queue switch is
@@ -93,7 +100,13 @@ function jobLine(item: QueueItemView): string {
  * from a stale picture of which rows are live (it polls every 10s).
  */
 function canRetry(item: QueueItemView): boolean {
-  return item.status === 'failed' || item.stranded === true
+  return (
+    item.status === 'failed' ||
+    item.stranded === true ||
+    // A waiting row that carries an error: parked, cooling or auto-reviving.
+    // Retry gives it a manual grant, the same one a failed row gets.
+    (item.status === 'pending' && !!item.lastError)
+  )
 }
 
 /**
@@ -290,13 +303,21 @@ export default function QueuePanel({ items, busyId, blocked, onRetry, onRemove }
             // not moving. `failed` alone hid it, which is what made the cap
             // look like a queue that had simply forgotten the task.
             //
-            // A provider BLOCK is deliberately not in this condition: it
+            // A FAILED row deliberately shows no `lastError`. That string is
+            // the aggregated dump of every model tried ("Tailored cv failed
+            // validation: All 10 configured AI models failed — errors: …"),
+            // which names models, HTTP statuses and provider internals and
+            // tells the user nothing they can act on. The row's status line
+            // already says it failed and whether it will be retried, the
+            // Retry button is the action, and the full text stays in the log
+            // and on the row in the store.
+            //
+            // A provider BLOCK is likewise not in this condition: it
             // speaks through `statusText` and the banner above the rows
             // instead, so one outage is stated once rather than repeated on
             // each of the rows it happens to be holding.
             error={
-              (item.status === 'failed' || item.parkedReason === 'provider_cap') &&
-              item.lastError
+              item.parkedReason === 'provider_cap' && item.lastError
                 ? item.lastError
                 : null
             }
