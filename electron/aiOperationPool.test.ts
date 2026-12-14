@@ -11,12 +11,30 @@ function deferred<T = string>() {
 
 describe('aiOperationPool', () => {
   it('defaults to one operation and caps at five', () => {
-    expect(resolveAiOperationConcurrency(undefined)).toBe(1)
+    const saved = process.env.FLOW_JOB_AI_CONCURRENCY
+    delete process.env.FLOW_JOB_AI_CONCURRENCY
+    try {
+      expect(resolveAiOperationConcurrency(undefined)).toBe(1)
+    } finally {
+      if (saved === undefined) delete process.env.FLOW_JOB_AI_CONCURRENCY
+      else process.env.FLOW_JOB_AI_CONCURRENCY = saved
+    }
     expect(resolveAiOperationConcurrency('0')).toBe(1)
     expect(resolveAiOperationConcurrency('abc')).toBe(1)
     expect(resolveAiOperationConcurrency('3')).toBe(3)
     expect(resolveAiOperationConcurrency('99')).toBe(MAX_CONCURRENT_AI_OPERATIONS)
     expect(MAX_CONCURRENT_AI_OPERATIONS).toBe(5)
+  })
+
+  it('reads the concurrency default from the environment when unset', () => {
+    const saved = process.env.FLOW_JOB_AI_CONCURRENCY
+    process.env.FLOW_JOB_AI_CONCURRENCY = '3'
+    try {
+      expect(resolveAiOperationConcurrency(undefined)).toBe(3)
+    } finally {
+      if (saved === undefined) delete process.env.FLOW_JOB_AI_CONCURRENCY
+      else process.env.FLOW_JOB_AI_CONCURRENCY = saved
+    }
   })
 
   it('runs up to capacity and reports active/waiting counts', async () => {
@@ -61,10 +79,78 @@ describe('aiOperationPool', () => {
       order.push('user')
     })
     expect(pool.waiting('user')).toBe(1)
-    expect(pool.waiting('background')).toBe(2)
+    expect(pool.waiting('background')).toBe(1)
+    expect(pool.waiting()).toBe(2)
     hold.resolve()
     await Promise.all([first, bg, user])
     expect(order).toEqual(['holder', 'user', 'bg'])
+  })
+
+  it('reports waiting counts per class', async () => {
+    const pool = createAiOperationPool(1)
+    const hold = deferred()
+    const first = pool.run('background', async () => {
+      await hold.promise
+    })
+    await Promise.resolve()
+    const u1 = pool.run('user', async () => 'u1')
+    const u2 = pool.run('user', async () => 'u2')
+    const b1 = pool.run('background', async () => 'b1')
+    expect(pool.active()).toBe(1)
+    expect(pool.waiting()).toBe(3)
+    expect(pool.waiting('user')).toBe(2)
+    expect(pool.waiting('background')).toBe(1)
+    hold.resolve()
+    await Promise.all([first, u1, u2, b1])
+  })
+
+  it('clamps a capacity below one to a single operation', async () => {
+    const pool = createAiOperationPool(0)
+    let running = 0
+    let max = 0
+    const hold = deferred()
+    const first = pool.run('background', async () => {
+      running++
+      max = Math.max(max, running)
+      await hold.promise
+      running--
+    })
+    await Promise.resolve()
+    const second = pool.run('user', async () => {
+      running++
+      max = Math.max(max, running)
+      running--
+    })
+    await Promise.resolve()
+    expect(max).toBe(1)
+    expect(pool.active()).toBe(1)
+    hold.resolve()
+    await Promise.all([first, second])
+    expect(pool.active()).toBe(0)
+    expect(pool.waiting()).toBe(0)
+  })
+
+  it('clamps a fractional capacity down to a whole number of operations', async () => {
+    const pool = createAiOperationPool(2.5)
+    let running = 0
+    let max = 0
+    const gates = [deferred(), deferred(), deferred()]
+    const runs = gates.map((d) =>
+      pool.run('background', async () => {
+        running++
+        max = Math.max(max, running)
+        await d.promise
+        running--
+      })
+    )
+    await Promise.resolve()
+    expect(max).toBe(2)
+    expect(pool.active()).toBe(2)
+    expect(pool.waiting()).toBe(1)
+    gates.forEach((g) => g.resolve())
+    await Promise.all(runs)
+    expect(max).toBe(2)
+    expect(pool.active()).toBe(0)
   })
 
   it('does not preempt a running operation when a user operation arrives', async () => {
