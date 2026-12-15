@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
-import type { Page } from '../types'
+import type { Page, QueueRunningItem } from '../types'
+import { queueItemLabel } from '../fitQueue'
 import { usePersistedState } from '../persistedState'
 import RefreshIcon from './RefreshIcon'
 import ThemeToggle from '../theme/ThemeToggle'
@@ -26,6 +27,23 @@ const NAV_ITEMS: { id: Page; label: string; icon: string }[] = [
   { id: 'settings', label: 'Settings', icon: '⚙' }
 ]
 
+/**
+ * The tooltip for a running queue: what the work is, then the job it is for.
+ *
+ * One line, because the tooltip is one line of text - so more than one
+ * running row is summarised rather than listed: the first row in full and
+ * the count of the rest. Empty parts are dropped rather than rendered as
+ * dangling separators (a deleted job has no title).
+ */
+function runningLabel(items: QueueRunningItem[]): string {
+  const first = items[0]
+  if (!first) return ''
+  const line = [queueItemLabel(first), first.jobTitle, first.jobCompany, first.jobLocation]
+    .filter(Boolean)
+    .join(' - ')
+  return items.length > 1 ? `${line} (+${items.length - 1} more)` : line
+}
+
 export default function Sidebar({ current, onNavigate }: Props) {
   const [scanning, setScanning] = useState(false)
   // Module-scope count of in-flight recomputeFit calls. The JobDetail
@@ -33,11 +51,11 @@ export default function Sidebar({ current, onNavigate }: Props) {
   // resolution. Multiple concurrent clicks stack — the indicator stays
   // visible until the count returns to zero.
   const [fitPending, setFitPending] = useState(0)
-  // Whether the AI queue is processing a row right now. Polled like the scan
-  // status beside it: the queue lives in the main process with no push
-  // channel to the renderer, and a few seconds of lag is fine for an
-  // activity dot that stays on screen for minutes at a time.
-  const [queueRunning, setQueueRunning] = useState(false)
+  // The AI queue rows running right now. Polled like the scan status beside
+  // it: the queue lives in the main process with no push channel to the
+  // renderer, and a few seconds of lag is fine for an activity dot that stays
+  // on screen for minutes at a time.
+  const [queueRunning, setQueueRunning] = useState<QueueRunningItem[]>([])
   const { open, hasUnread, readFailed } = useNotifications()
   const [collapsed, setCollapsed] = usePersistedState<boolean>('sidebarCollapsed', false)
 
@@ -60,7 +78,7 @@ export default function Sidebar({ current, onNavigate }: Props) {
     let mounted = true
     const check = () => {
       api.aiQueueRunning().then((running) => {
-        if (mounted) setQueueRunning(!!running)
+        if (mounted) setQueueRunning(Array.isArray(running) ? running : [])
       }).catch(() => {})
     }
     check()
@@ -128,8 +146,8 @@ export default function Sidebar({ current, onNavigate }: Props) {
           </div>
         </Tooltip>
       )}
-      {queueRunning && (
-        <Tooltip label="An AI queue job is running" disabled={!collapsed}>
+      {queueRunning.length > 0 && (
+        <Tooltip label={runningLabel(queueRunning)} disabled={!collapsed}>
           <div
             className="sidebar-scan-indicator"
             onClick={() => onNavigate('queue')}

@@ -149,7 +149,7 @@ if (typeof window !== 'undefined') {
  * notification center's Queue panel) and a task with no label would
  * render as a blank row. Extracted from DocumentsPage for that reason.
  */
-export function queueItemLabel(item: AIQueueItem): string {
+export function queueItemLabel(item: Pick<AIQueueItem, 'type' | 'sectionName'>): string {
   switch (item.type) {
     case 'generate_cv': return 'Generate CV'
     case 'generate_cover_letter': return 'Generate Cover Letter'

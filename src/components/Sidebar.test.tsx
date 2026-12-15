@@ -39,7 +39,7 @@ beforeEach(() => {
   mockApi.notificationsPurgeOldDismissed.mockResolvedValue({ deleted: 0 })
   mockApi.notificationsDismissMany.mockResolvedValue({ updated: 0 })
   mockApi.getScanStatus.mockResolvedValue({ scanning: false })
-  mockApi.aiQueueRunning.mockResolvedValue(false)
+  mockApi.aiQueueRunning.mockResolvedValue([])
   // @ts-expect-error - test mock
   globalThis.window.api = mockApi
   localStorage.clear()
@@ -256,12 +256,29 @@ describe('the sidebar honours a request to open the notification center', () => 
 
 describe('the sidebar shows when the AI queue is running', () => {
   it('shows a processing indicator while a queued job is running, and opens the queue', async () => {
-    mockApi.aiQueueRunning.mockResolvedValue(true)
+    mockApi.aiQueueRunning.mockResolvedValue([
+      { id: 1, type: 'generate_cv', jobTitle: 'Financial Analyst', jobCompany: 'Company_XYZ', jobLocation: 'Vancouver, BC' }
+    ])
     const onNavigate = vi.fn()
     renderSidebar({ onNavigate })
 
     fireEvent.click(await screen.findByText('Processing…'))
     expect(onNavigate).toHaveBeenCalledWith('queue')
+  })
+
+  it('names the running job in the tooltip, not just "a job is running"', async () => {
+    // Tooltips are only rendered when the sidebar is collapsed (the expanded
+    // view already shows the pulse and the words).
+    localStorage.setItem('flow_job:sidebarCollapsed', 'true')
+    mockApi.aiQueueRunning.mockResolvedValue([
+      { id: 1, type: 'generate_cv', jobTitle: 'Financial Analyst', jobCompany: 'Company_XYZ', jobLocation: 'Vancouver, BC' }
+    ])
+    renderSidebar()
+
+    const indicator = await screen.findByText('Processing…')
+    fireEvent.mouseEnter(indicator.parentElement as HTMLElement)
+    const tip = await screen.findByRole('tooltip')
+    expect(tip).toHaveTextContent('Generate CV - Financial Analyst - Company_XYZ - Vancouver, BC')
   })
 
   it('shows nothing when the queue is idle', async () => {
