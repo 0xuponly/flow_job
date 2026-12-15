@@ -205,7 +205,7 @@ function GroupRow({ group, now, jobScores, onDismiss, onDismissGroup }: GroupPro
             <div style={{ fontSize: 14, color: 'var(--text)' }}>{group.message}</div>
           </div>
           <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
-            {group.type} · {group.source} · {formatRelative(group.latestAt, now)}
+            {group.type} · {formatRelative(group.latestAt, now)}
           </div>
         </div>
         {countLabel && (
