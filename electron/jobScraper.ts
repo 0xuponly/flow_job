@@ -1224,15 +1224,29 @@ function applyCryptocurrencyJobs(result: ScrapedJob, html: string): void {
 }
 
 function applyCryptoJobsList(result: ScrapedJob, html: string): void {
-  const titleMatch =
-    html.match(/<h1[^>]*class="[^"]*text-4xl[^"]*"[^>]*>([^<]+)<\/h1>/i) ||
-    html.match(/<h2[^>]*class="[^"]*text-[^"]*"[^>]*>\s*([^<]+?)\s*<\/h2>/i)
+  // The title is the page's only h1, marked data-component-name="jobTitle".
+  // The old pattern keyed on a `text-4xl` class; when the template dropped
+  // that class it fell through to the h2 fallback, which matched the first
+  // Tailwind heading on the page - the "AI role summary" section label -
+  // and overwrote the correct JSON-LD title with it.
+  const h1Title =
+    html.match(/<h1[^>]*data-component-name="jobTitle"[^>]*>\s*([^<]+?)\s*<\/h1>/i) ||
+    html.match(/<h1[^>]*>\s*([^<]+?)\s*<\/h1>/i)
+
+  // A large-text h2 is the old template's title slot. It is a weak signal
+  // (every section heading is also an h2 with some text-* class), so it
+  // may only fill a missing title - never replace one the structured data
+  // already supplied - and only at heading sizes, not `text-sm` labels.
+  const h2Title = html.match(
+    /<h2[^>]*class="[^"]*\btext-(?:5xl|4xl|3xl|2xl)\b[^"]*"[^>]*>\s*([^<]+?)\s*<\/h2>/i
+  )
 
   const companyMatch =
     html.match(/<h2[^>]*>[\s\S]*?<a[^>]*href="\/companies\/[^"]*"[^>]*>([^<]+)<\/a>/i) ||
     html.match(/<h3[^>]*>[\s\S]*?<a[^>]*>([^<]+)<\/a>/i)
 
-  if (titleMatch) result.title = decodeHtmlEntities(titleMatch[1].trim())
+  if (h1Title) result.title = decodeHtmlEntities(h1Title[1].trim())
+  else if (!result.title && h2Title) result.title = decodeHtmlEntities(h2Title[1].trim())
   if (companyMatch) result.company = decodeHtmlEntities(companyMatch[1].trim())
 
   const contentMatch = html.match(

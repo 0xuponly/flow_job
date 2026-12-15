@@ -910,6 +910,61 @@ describe('web3.career detail URL import', () => {
   })
 })
 
+// Shape of a real CryptoJobsList detail page (DOM dumped 2026-12-15 for
+// the Altitude DP risk-analyst posting). The title is the page's only
+// h1 and carries data-component-name="jobTitle"; the company sits in an
+// h2 linking to /companies/...; and the first h2 with a Tailwind
+// `text-*` class is a section heading ("AI role summary"), not the
+// title. The JSON-LD JobPosting is present and correct, as on the real
+// page.
+const CRYPTOJOBSLIST_JOB_HTML = `<!doctype html>
+<html>
+<head>
+  <title>Altitude DP is hiring Risk Analyst — DeFi Hedge Fund. Remote</title>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "JobPosting",
+    "title": "Risk Analyst — DeFi Hedge Fund",
+    "description": "We are hiring a risk analyst for our DeFi hedge fund: someone who knows both DeFi and traditional finance well.",
+    "hiringOrganization": { "name": "Altitude DP" },
+    "jobLocationType": "TELECOMMUTE",
+    "employmentType": "FULL_TIME",
+    "datePosted": "2026-12-08"
+  }
+  </script>
+</head>
+<body>
+  <h1 data-component-name="jobTitle" class="break-words ui header max-sm:!text-[1.75rem] max-sm:!leading-[1.15]">Risk Analyst — DeFi Hedge Fund</h1>
+  <h2 class="JobView_companyName__0ADpJ md:w-full">
+    <img src="https://img.cryptojobslist.com/job/logo.png" alt="Altitude DP logo">
+    <span class="flex justify-start items-center md:w-full"><a href="/companies/altitude-dp">Altitude DP</a></span>
+  </h2>
+  <h2 id="job-summary" class="m-0 text-sm font-semibold tracking-wide uppercase text-foreground/60">AI role summary</h2>
+  <p>Our client is a DeFi hedge fund. The risk analyst takes apart strategies and positions, works out where and under what conditions the fund could lose money, and proposes concrete ways to manage that risk.</p>
+  <h3>Job description</h3>
+  <p>We are hiring a risk analyst for our DeFi hedge fund: someone who knows both DeFi and traditional finance well. You will assess concentration, correlations, and shared sources of risk across positions, test scenarios, and propose position sizes and limits.</p>
+  <footer>Altitude DP</footer>
+</body>
+</html>`
+
+describe('CryptoJobsList detail URL import', () => {
+  it('takes the job title from the h1, not from a section heading', async () => {
+    const originalFetch = global.fetch
+    global.fetch = vi.fn(async () => new Response(CRYPTOJOBSLIST_JOB_HTML, { status: 200 })) as unknown as typeof fetch
+    try {
+      const result = await scrapeJobFromUrl(
+        'https://cryptojobslist.com/jobs/risk-analyst-defi-hedge-fund-remote-at-altitude-dp-2'
+      )
+      expect(result.title).toBe('Risk Analyst — DeFi Hedge Fund')
+      expect(result.company).toBe('Altitude DP')
+      expect(result.source).toBe('CryptoJobsList')
+    } finally {
+      global.fetch = originalFetch
+    }
+  })
+})
+
 describe('isChallengePage Cloudflare+challenge handling', () => {
   it('returns false for a rich job page that mentions Cloudflare and challenge', () => {
     expect(isChallengePage(WEB3_CAREER_JOB_HTML)).toBe(false)
