@@ -598,7 +598,9 @@ export default function NotificationDrawer() {
           right: 0,
           // Wider than the original 400: the centre holds two nested layers
           // of grouping plus the queue panel, and 400px wrapped every line.
-          width: 600,
+          // Capped at the viewport so a narrow window cannot push the
+          // drawer's left edge off screen - it is fixed to the right.
+          width: 'min(600px, 100vw)',
           height: '100vh',
           background: 'var(--bg)',
           borderLeft: '1px solid var(--border)',
