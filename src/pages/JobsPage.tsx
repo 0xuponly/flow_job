@@ -4,6 +4,7 @@ import Modal from '../components/Modal'
 import { LocationAutocomplete } from '../components/LocationAutocomplete'
 import { notify } from '../components/Notifications'
 import Tooltip from '../components/Tooltip'
+import FitOrb from '../components/FitOrb'
 import { COUNTRY_TO_CURRENCY, LONG_NAME_TO_COUNTRY } from '../currency'
 import { condenseLocation, REMOTE_TOKEN_RE } from '../locations'
 import type { CreateJobInput, Job } from '../types'
@@ -1612,18 +1613,7 @@ export default function JobsPage() {
                   />
                 </td>
                 <td className="col-fit">
-                  {job.score != null && (
-                    <Tooltip label={`${Math.round(job.score * 100)}%`} placement="top">
-                      <span
-                        className="fit-dot"
-                        style={{
-                          display: 'inline-block',
-                          borderRadius: '50%',
-                          background: job.score >= 0.9 ? '#3b82f6' : job.score >= 0.75 ? '#22c55e' : job.score >= 0.6 ? '#eab308' : job.score >= 0.45 ? '#f97316' : '#ef4444'
-                        }}
-                      />
-                    </Tooltip>
-                  )}
+                  <FitOrb score={job.score} />
                 </td>
                 <td><strong>{job.company}</strong></td>
                 <td>{job.title}</td>

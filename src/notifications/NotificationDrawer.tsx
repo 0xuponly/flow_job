@@ -10,6 +10,7 @@ import {
 } from './grouping'
 import QueuePanel from './QueuePanel'
 import { notify } from '../components/Notifications'
+import FitOrb from '../components/FitOrb'
 import { api } from '../api'
 import type { NotificationRow, QueueItemView } from '../types'
 import { NOT_BLOCKED } from '../queueBlocked'
@@ -160,11 +161,13 @@ interface GroupProps {
   group: NotificationGroup
   /** The clock every collapsed row on screen answers from. */
   now: number
+  /** Fit scores by job id, for the orb beside the job's name. */
+  jobScores: ReadonlyMap<number, number | null>
   onDismiss: (id: number) => void
   onDismissGroup: (ids: number[]) => void
 }
 
-function GroupRow({ group, now, onDismiss, onDismissGroup }: GroupProps) {
+function GroupRow({ group, now, jobScores, onDismiss, onDismissGroup }: GroupProps) {
   const [expanded, setExpanded] = useState(false)
   const [shown, setShown] = useState(OCCURRENCE_PAGE)
   // One number for the badge AND for the pager, because they are the same
@@ -176,6 +179,7 @@ function GroupRow({ group, now, onDismiss, onDismissGroup }: GroupProps) {
   const count = group.occurrences.length
   const countLabel = groupCountLabel(count)
   const visible = expanded ? group.occurrences.slice(0, shown) : []
+  const score = group.jobId === null ? null : jobScores.get(group.jobId) ?? null
 
   return (
     <li
@@ -194,7 +198,12 @@ function GroupRow({ group, now, onDismiss, onDismissGroup }: GroupProps) {
         style={{ cursor: 'pointer', display: 'flex', justifyContent: 'space-between', gap: 8 }}
       >
         <div style={{ flex: 1 }}>
-          <div style={{ fontSize: 14, color: 'var(--text)' }}>{group.message}</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {/* The same orb the job table shows beside a posting, so the
+                line's fit colour matches the job's wherever it is cited. */}
+            <FitOrb score={score} />
+            <div style={{ fontSize: 14, color: 'var(--text)' }}>{group.message}</div>
+          </div>
           <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
             {group.type} · {group.source} · {formatRelative(group.latestAt, now)}
           </div>
@@ -264,6 +273,8 @@ interface RollupProps {
   rollup: NotificationRollup
   /** The clock every collapsed row on screen answers from. */
   now: number
+  /** Fit scores by job id, for each stack's orb. */
+  jobScores: ReadonlyMap<number, number | null>
   onDismiss: (id: number) => void
   onDismissGroup: (ids: number[]) => void
 }
@@ -277,7 +288,7 @@ interface RollupProps {
  * the user wants gone is all of it; dismissing job by job would be the
  * same click repeated once per stack.
  */
-function RollupRow({ rollup, now, onDismiss, onDismissGroup }: RollupProps) {
+function RollupRow({ rollup, now, jobScores, onDismiss, onDismissGroup }: RollupProps) {
   const [expanded, setExpanded] = useState(false)
   const jobCount = rollup.groups.length
   // The badge counts JOBS here, not occurrences: a rollup groups postings,
@@ -341,6 +352,7 @@ function RollupRow({ rollup, now, onDismiss, onDismissGroup }: RollupProps) {
                 key={group.key}
                 group={group}
                 now={now}
+                jobScores={jobScores}
                 onDismiss={onDismiss}
                 onDismissGroup={onDismissGroup}
               />
@@ -362,6 +374,10 @@ export default function NotificationDrawer() {
   // The clock collapsed rows read. Re-read on every open and ticked while
   // the drawer stays open, so "5 mins ago" does not freeze there.
   const [now, setNow] = useState(() => Date.now())
+  // Fit scores by job id, read once per open for the orbs. A Map rather
+  // than a jobs array because the drawer never lists jobs - it only ever
+  // asks "what is this one job's colour".
+  const [jobScores, setJobScores] = useState<ReadonlyMap<number, number | null>>(new Map())
   const [panel, setPanel] = useState<Panel>('notifications')
   const [queue, setQueue] = useState<QueueItemView[]>([])
   // App-wide provider availability, fetched with the queue it describes so
@@ -380,6 +396,25 @@ export default function NotificationDrawer() {
     setNow(Date.now())
     const id = setInterval(() => setNow(Date.now()), 60_000)
     return () => clearInterval(id)
+  }, [isOpen])
+
+  // Re-read on every open, like the notification list itself: a score
+  // changes from the queue, the scan and the job page, and the orb is only
+  // worth showing if it is the score the user would see on the job.
+  useEffect(() => {
+    if (!isOpen) return
+    let cancelled = false
+    api
+      .listJobs()
+      .then((jobs) => {
+        if (cancelled) return
+        setJobScores(new Map(jobs.map((j) => [j.id, j.score])))
+      })
+      .catch(() => {
+        // The orb decorates a line that is complete without it. A failed
+        // read leaves it off rather than failing the drawer.
+      })
+    return () => { cancelled = true }
   }, [isOpen])
 
   // Re-read on every open. The provider's list is a cache, and not every
@@ -517,6 +552,7 @@ export default function NotificationDrawer() {
               key={entry.rollup.key}
               rollup={entry.rollup}
               now={now}
+              jobScores={jobScores}
               onDismiss={dismiss}
               onDismissGroup={dismissGroup}
             />
@@ -525,6 +561,7 @@ export default function NotificationDrawer() {
               key={entry.group.key}
               group={entry.group}
               now={now}
+              jobScores={jobScores}
               onDismiss={dismiss}
               onDismissGroup={dismissGroup}
             />

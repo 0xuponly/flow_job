@@ -110,6 +110,7 @@ vi.mock('./database', () => ({
   addAIQueueItem: vi.fn(),
   updateAIQueueItem: vi.fn(() => true),
   getJob: (id: number) => store.jobs.get(id),
+  listJobs: () => Array.from(store.jobs.values()),
   getSettings: () => ({ disabled_boards: [] }),
   encryptionStatus: () => ({ mode: 'plaintext-fallback' })
 }))
@@ -136,6 +137,11 @@ function installApi(): void {
     retryAIQueueItem: (id: number) => invoke('aiQueue:retry', id),
     removeAIQueueItem: (id: number) => invoke('aiQueue:remove', id),
     clearAIQueue: () => invoke('aiQueue:clear'),
+    // The drawer's fit orbs read the job list on open; the real handler
+    // keeps this file wired to the main process rather than to a stub.
+    // Wrapped because the real bridge is async (ipcRenderer.invoke) while
+    // these handlers are called directly and return the value.
+    listJobs: () => Promise.resolve(invoke('jobs:list')),
     notificationsList: () => invoke('notifications:notificationsList'),
     notificationsPurgeOldDismissed: () => invoke('notifications:notificationsPurgeOldDismissed'),
     notificationsDismiss: (params: unknown) => invoke('notifications:notificationsDismiss', params),

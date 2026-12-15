@@ -50,6 +50,14 @@ export interface NotificationGroup {
    * either of them without losing a row from the top level.
    */
   parentKey: string | null
+  /**
+   * The job every occurrence cites, when they all cite the same one - the
+   * id the drawer looks a fit orb up by. Null when the group spans jobs (a
+   * failure shared by twelve postings) or cites none: an orb for one
+   * arbitrary member would put a colour on a group that does not have one
+   * score.
+   */
+  jobId: number | null
 }
 
 export function groupNotifications(rows: NotificationRow[]): NotificationGroup[] {
@@ -70,6 +78,7 @@ export function groupNotifications(rows: NotificationRow[]): NotificationGroup[]
     occurrences.sort((a, b) => b.created_at - a.created_at || b.id - a.id)
     const newest = occurrences[0]
     const parent = newest.parent_group_key
+    const firstJob = newest.job?.job_id ?? null
     groups.push({
       key,
       message: newest.message,
@@ -82,6 +91,10 @@ export function groupNotifications(rows: NotificationRow[]): NotificationGroup[]
         parent !== '' &&
         occurrences.every((r) => r.parent_group_key === parent)
           ? parent
+          : null,
+      jobId:
+        firstJob !== null && occurrences.every((r) => (r.job?.job_id ?? null) === firstJob)
+          ? firstJob
           : null,
     })
   }

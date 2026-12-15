@@ -15,6 +15,7 @@ const mockApi = {
   notificationsPurgeOldDismissed: vi.fn(),
   onNotificationsChanged: vi.fn(() => () => undefined),
   listAIQueue: vi.fn(),
+  listJobs: vi.fn(),
   clearAIQueue: vi.fn(),
   retryAIQueueItem: vi.fn(),
   removeAIQueueItem: vi.fn(),
@@ -26,6 +27,7 @@ beforeEach(() => {
   mockApi.notificationsPurgeOldDismissed.mockResolvedValue({ deleted: 0 })
   mockApi.notificationsDismissMany.mockResolvedValue({ updated: 0 })
   mockApi.listAIQueue.mockResolvedValue([])
+  mockApi.listJobs.mockResolvedValue([])
   // @ts-expect-error - test mock
   globalThis.window.api = mockApi
 })
@@ -874,5 +876,41 @@ describe('how long ago', () => {
     expect(screen.getByText(/5 mins ago/)).toBeInTheDocument()
     expect(screen.getByText(/1 hour ago/)).toBeInTheDocument()
     expect(screen.getByText(/3 days ago/)).toBeInTheDocument()
+  })
+})
+
+describe('the fit orb', () => {
+  const JOB = { job_id: 7, job_title: 'Staff Engineer', job_company: 'Acme', job_location: null }
+
+  function jobRow(): NotificationRow {
+    return row({
+      id: 1,
+      message: 'Staff Engineer - Acme',
+      type: 'success',
+      source: 'ai',
+      group_key: 'success|ai|job 7',
+      job: JOB,
+    })
+  }
+
+  it("shows the job table's orb beside the job name, coloured by its score", async () => {
+    mockApi.notificationsList.mockResolvedValue({ rows: [jobRow()] })
+    mockApi.listJobs.mockResolvedValue([{ id: 7, score: 0.85 }])
+    await openDrawer()
+
+    await screen.findByText('Staff Engineer - Acme')
+    const orb = document.querySelector('.fit-dot')
+    expect(orb).not.toBeNull()
+    // 0.85 lands in the green band, same thresholds as JobsPage.
+    expect(orb).toHaveStyle({ background: '#22c55e', width: '8px', height: '8px', borderRadius: '50%' })
+  })
+
+  it('shows no orb for an unscored job', async () => {
+    mockApi.notificationsList.mockResolvedValue({ rows: [jobRow()] })
+    mockApi.listJobs.mockResolvedValue([{ id: 7, score: null }])
+    await openDrawer()
+
+    await screen.findByText('Staff Engineer - Acme')
+    expect(document.querySelector('.fit-dot')).toBeNull()
   })
 })

@@ -40,6 +40,7 @@ const mockApi = {
   notificationsPurgeOldDismissed: vi.fn(),
   onNotificationsChanged: vi.fn((_cb: () => void) => () => undefined),
   listAIQueue: vi.fn(),
+  listJobs: vi.fn(),
 }
 
 beforeEach(() => {
@@ -50,6 +51,7 @@ beforeEach(() => {
   mockApi.notificationsDismissMany.mockResolvedValue({ updated: 0 })
   mockApi.notificationsDismissAll.mockResolvedValue({ updated: 0 })
   mockApi.listAIQueue.mockResolvedValue([])
+  mockApi.listJobs.mockResolvedValue([])
   // @ts-expect-error - test mock
   globalThis.window.api = mockApi
 })

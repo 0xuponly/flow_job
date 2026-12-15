@@ -238,3 +238,41 @@ describe('rollupNotifications', () => {
     ])
   })
 })
+
+/**
+ * Which job a collapsed line can claim. The orb beside the name is drawn
+ * from this id, so a group that spans jobs must answer null rather than
+ * borrowing the newest member's colour.
+ */
+describe('the job a group cites', () => {
+  const job = (id: number) => ({
+    job_id: id,
+    job_title: `Role ${id}`,
+    job_company: `Co ${id}`,
+    job_location: null,
+  })
+
+  it('is the shared job when every occurrence is the same one', () => {
+    const groups = groupNotifications([
+      row({ id: 1, group_key: A, job: job(7) }),
+      row({ id: 2, group_key: A, job: job(7) }),
+    ])
+    expect(groups[0].jobId).toBe(7)
+  })
+
+  it('is null when the rows span jobs', () => {
+    const groups = groupNotifications([
+      row({ id: 1, group_key: A, job: job(7) }),
+      row({ id: 2, group_key: A, job: job(8) }),
+    ])
+    expect(groups[0].jobId).toBeNull()
+  })
+
+  it('is null when a row cites no job at all', () => {
+    const groups = groupNotifications([
+      row({ id: 1, group_key: A, job: job(7) }),
+      row({ id: 2, group_key: A }),
+    ])
+    expect(groups[0].jobId).toBeNull()
+  })
+})
