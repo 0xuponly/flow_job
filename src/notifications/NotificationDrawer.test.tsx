@@ -831,3 +831,48 @@ describe('job completion rollup', () => {
   })
 })
 
+describe('how long ago', () => {
+  const NOW = new Date('2026-12-15T12:00:00Z').getTime()
+
+  // The clock is fixed rather than faked: the drawer reads Date.now() at
+  // mount and on its minute tick, and no timer behaviour is under test -
+  // only what a given distance from now is called.
+  function mockClock(): void {
+    vi.spyOn(Date, 'now').mockReturnValue(NOW)
+  }
+
+  afterEach(() => vi.restoreAllMocks())
+
+  it('shows time ago while collapsed, and the exact time once expanded', async () => {
+    mockClock()
+    const created = NOW - (2 * 3_600_000 + 14 * 60_000)
+    mockApi.notificationsList.mockResolvedValue({ rows: [
+      row({ id: 1, message: 'alpha', full_message: 'alpha long', created_at: created }),
+    ]})
+    await openDrawer()
+
+    expect(await screen.findByText(/2 hours and 14 mins ago/)).toBeInTheDocument()
+    // The summary dropped the exact timestamp; expanding is what brings it back.
+    expect(screen.queryByText(new Date(created).toLocaleString())).not.toBeInTheDocument()
+    fireEvent.click(screen.getByText('alpha'))
+    expect(screen.getByText(new Date(created).toLocaleString())).toBeInTheDocument()
+  })
+
+  it('rounds to just now, mins, hours and days', async () => {
+    mockClock()
+    mockApi.notificationsList.mockResolvedValue({ rows: [
+      row({ id: 1, message: 'a', created_at: NOW - 30_000 }),
+      row({ id: 2, message: 'b', created_at: NOW - 60_000 }),
+      row({ id: 3, message: 'c', created_at: NOW - 5 * 60_000 }),
+      row({ id: 4, message: 'd', created_at: NOW - 3_600_000 }),
+      row({ id: 5, message: 'e', created_at: NOW - 3 * 86_400_000 }),
+    ]})
+    await openDrawer()
+
+    expect(await screen.findByText(/just now/)).toBeInTheDocument()
+    expect(screen.getByText(/1 min ago/)).toBeInTheDocument()
+    expect(screen.getByText(/5 mins ago/)).toBeInTheDocument()
+    expect(screen.getByText(/1 hour ago/)).toBeInTheDocument()
+    expect(screen.getByText(/3 days ago/)).toBeInTheDocument()
+  })
+})

@@ -21,6 +21,39 @@ function formatTime(ts: number): string {
 }
 
 /**
+ * How long ago, in the words a person scans: "just now", "5 mins ago",
+ * "2 hours and 14 mins ago", "3 days ago".
+ *
+ * COLLAPSED rows only. An expanded occurrence keeps the exact date and
+ * time, because at that point the user is reading the record: "2 hours
+ * ago" cannot be compared with a log line, another row's timestamp, or a
+ * document's own history, and the whole reason to expand is to see the
+ * detail the summary dropped.
+ *
+ * `now` is passed in rather than read here so every row on screen answers
+ * from the same clock - two rows rendered a millisecond apart must not
+ * disagree about whether something happened "1 min ago" or "2 mins ago".
+ */
+function formatRelative(ts: number, now: number): string {
+  const ms = now - ts
+  // Includes a timestamp from the future (clock skew): "in -3 mins" is
+  // never the honest answer, and "just now" is the closest true one.
+  if (ms < 60_000) return 'just now'
+  const mins = Math.floor(ms / 60_000)
+  if (mins < 60) return `${mins} min${mins === 1 ? '' : 's'} ago`
+  const hours = Math.floor(mins / 60)
+  const restMins = mins % 60
+  if (hours < 24) {
+    const h = `${hours} hour${hours === 1 ? '' : 's'}`
+    return restMins === 0
+      ? `${h} ago`
+      : `${h} and ${restMins} min${restMins === 1 ? '' : 's'} ago`
+  }
+  const days = Math.floor(hours / 24)
+  return `${days} day${days === 1 ? '' : 's'} ago`
+}
+
+/**
  * How many occurrences an expanded group renders before it asks.
  *
  * Grouping is what keeps the *collapsed* list to one line per kind of
@@ -125,11 +158,13 @@ function Occurrence({ row, onDismiss }: { row: NotificationRow; onDismiss: (id: 
 
 interface GroupProps {
   group: NotificationGroup
+  /** The clock every collapsed row on screen answers from. */
+  now: number
   onDismiss: (id: number) => void
   onDismissGroup: (ids: number[]) => void
 }
 
-function GroupRow({ group, onDismiss, onDismissGroup }: GroupProps) {
+function GroupRow({ group, now, onDismiss, onDismissGroup }: GroupProps) {
   const [expanded, setExpanded] = useState(false)
   const [shown, setShown] = useState(OCCURRENCE_PAGE)
   // One number for the badge AND for the pager, because they are the same
@@ -161,7 +196,7 @@ function GroupRow({ group, onDismiss, onDismissGroup }: GroupProps) {
         <div style={{ flex: 1 }}>
           <div style={{ fontSize: 14, color: 'var(--text)' }}>{group.message}</div>
           <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
-            {group.type} · {group.source} · {formatTime(group.latestAt)}
+            {group.type} · {group.source} · {formatRelative(group.latestAt, now)}
           </div>
         </div>
         {countLabel && (
@@ -227,6 +262,8 @@ function GroupRow({ group, onDismiss, onDismissGroup }: GroupProps) {
 
 interface RollupProps {
   rollup: NotificationRollup
+  /** The clock every collapsed row on screen answers from. */
+  now: number
   onDismiss: (id: number) => void
   onDismissGroup: (ids: number[]) => void
 }
@@ -240,7 +277,7 @@ interface RollupProps {
  * the user wants gone is all of it; dismissing job by job would be the
  * same click repeated once per stack.
  */
-function RollupRow({ rollup, onDismiss, onDismissGroup }: RollupProps) {
+function RollupRow({ rollup, now, onDismiss, onDismissGroup }: RollupProps) {
   const [expanded, setExpanded] = useState(false)
   const jobCount = rollup.groups.length
   // The badge counts JOBS here, not occurrences: a rollup groups postings,
@@ -269,7 +306,7 @@ function RollupRow({ rollup, onDismiss, onDismissGroup }: RollupProps) {
           <div style={{ fontSize: 14, color: 'var(--text)' }}>{rollup.message}</div>
           <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
             {jobCount} job{jobCount === 1 ? '' : 's'} · {rollup.count} notification
-            {rollup.count === 1 ? '' : 's'} · {formatTime(rollup.latestAt)}
+            {rollup.count === 1 ? '' : 's'} · {formatRelative(rollup.latestAt, now)}
           </div>
         </div>
         {countLabel && (
@@ -303,6 +340,7 @@ function RollupRow({ rollup, onDismiss, onDismissGroup }: RollupProps) {
               <GroupRow
                 key={group.key}
                 group={group}
+                now={now}
                 onDismiss={onDismiss}
                 onDismissGroup={onDismissGroup}
               />
@@ -321,6 +359,9 @@ const QUEUE_POLL_MS = 10000
 export default function NotificationDrawer() {
   const { list, isOpen, close, dismiss, dismissGroup, dismissAll, refresh, loadError, unreadable } = useNotifications()
   const [mounted, setMounted] = useState(false)
+  // The clock collapsed rows read. Re-read on every open and ticked while
+  // the drawer stays open, so "5 mins ago" does not freeze there.
+  const [now, setNow] = useState(() => Date.now())
   const [panel, setPanel] = useState<Panel>('notifications')
   const [queue, setQueue] = useState<QueueItemView[]>([])
   // App-wide provider availability, fetched with the queue it describes so
@@ -333,6 +374,13 @@ export default function NotificationDrawer() {
   const [clearing, setClearing] = useState(false)
 
   useEffect(() => { setMounted(true) }, [])
+
+  useEffect(() => {
+    if (!isOpen) return
+    setNow(Date.now())
+    const id = setInterval(() => setNow(Date.now()), 60_000)
+    return () => clearInterval(id)
+  }, [isOpen])
 
   // Re-read on every open. The provider's list is a cache, and not every
   // record in the store is announced to it: `electron/main.ts` writes an
@@ -468,6 +516,7 @@ export default function NotificationDrawer() {
             <RollupRow
               key={entry.rollup.key}
               rollup={entry.rollup}
+              now={now}
               onDismiss={dismiss}
               onDismissGroup={dismissGroup}
             />
@@ -475,6 +524,7 @@ export default function NotificationDrawer() {
             <GroupRow
               key={entry.group.key}
               group={entry.group}
+              now={now}
               onDismiss={dismiss}
               onDismissGroup={dismissGroup}
             />
