@@ -56,7 +56,7 @@ function stripHmac(manifest: Record<string, unknown>): Record<string, unknown> {
 }
 import { formatLocation } from './utils'
 import { notifyStoreChanged } from './notifyStoreChanged'
-import { startQueueProcessor, stopQueueProcessor, enqueue, listQueueInPickOrder, retryQueueItem, removeQueueItem, clearQueue, aiQueueBlockedState, isQueueProcessing } from './aiQueue'
+import { startQueueProcessor, stopQueueProcessor, enqueue, listQueueInPickOrder, retryQueueItem, removeQueueItem, clearQueue, aiQueueBlockedState, runningQueueItems } from './aiQueue'
 import type { AIQueueBlockedState } from './aiQueue'
 import { scheduleNextAutoScan, cancelAutoScan, markScanStarted, markScanCompleted, restartAutoScanTimer } from './autoScan'
 import { scheduleNextFitAutoScore, restartFitAutoScoreTimer, enqueueScoreFitBacklog } from './fitAutoScore'
@@ -1475,11 +1475,11 @@ function registerIpc(): void {
   // panel cannot say "waiting" while the queue is running. Carries no
   // model names, statuses or health internals — see QueuePanel's copy.
   ipcMain.handle('aiQueue:blocked', (): AIQueueBlockedState => aiQueueBlockedState())
-  // Is a queued row running right now? A boolean rather than the queue
-  // itself: the sidebar polls it every few seconds and has no use for the
-  // rows, and shipping hundreds of them on every poll would be the poll
-  // costing more than the indicator is worth.
-  ipcMain.handle('aiQueue:running', (): boolean => isQueueProcessing())
+  // Which queued rows are running right now? Only the running ones, with
+  // the job context the sidebar tooltip names - the sidebar polls this every
+  // few seconds, so shipping the whole queue would be the poll costing more
+  // than the indicator is worth.
+  ipcMain.handle('aiQueue:running', () => runningQueueItems())
 
   // What the AI providers have ACTUALLY spent in the rolling 4h window,
   // per provider, read from the ledger the cap itself reads.

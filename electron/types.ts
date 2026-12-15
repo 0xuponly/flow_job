@@ -621,6 +621,22 @@ export type QueueItemView = AIQueueItem & {
   stranded?: boolean
 }
 
+/**
+ * One queue row this process is running right now, as the sidebar indicator
+ * shows it: enough to say which job and which kind of work, and nothing else.
+ *
+ * `jobTitle` / `jobCompany` / `jobLocation` are resolved at read time (like
+ * QueueItemView's) and are null when the job is gone.
+ */
+export interface QueueRunningItem {
+  id: number
+  type: AIQueueItemType
+  sectionName?: string
+  jobTitle: string | null
+  jobCompany: string | null
+  jobLocation: string | null
+}
+
 export interface AIQueueItem {
   id: number
   type: AIQueueItemType

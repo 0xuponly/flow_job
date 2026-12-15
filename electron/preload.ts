@@ -14,6 +14,7 @@ import type {
   NotificationSource,
   NotificationJobContext,
   QueueItemView,
+  QueueRunningItem,
   ScanFilters,
   ScanResult,
   ScanStatus,
@@ -102,7 +103,7 @@ export interface Api {
   clearAllData: () => Promise<void>
   retrofitLocations: () => Promise<{ updated: number; total: number }>
   listAIQueue: () => Promise<QueueItemView[]>
-  aiQueueRunning: () => Promise<boolean>
+  aiQueueRunning: () => Promise<QueueRunningItem[]>
   listBoards: () => Promise<{ name: string; useBrowser: boolean; enabled: boolean }[]>
   getBoardHealth: () => Promise<Record<string, number[]>>
   retryAIQueueItem: (id: number) => Promise<QueueItemView[]>

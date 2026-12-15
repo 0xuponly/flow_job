@@ -12,7 +12,7 @@ import { reportStalledQueue } from './queueStalls'
 // The one definition of "what is holding this row", shared with the panel's
 // row labels so the banner's count cannot drift from the words under it.
 import { pausedOnCallCap, waitingOnAvailableProvider } from '../src/queueWaiting'
-import type { AIQueueItem, Job, QueueItemView } from './types'
+import type { AIQueueItem, Job, QueueItemView, QueueRunningItem } from './types'
 import {
   AUTO_REGEN_MAX,
   AUTO_REVIVE_COOLDOWN_MS,
@@ -2541,13 +2541,32 @@ export function enqueue(
 }
 
 /**
- * Is a queued row being processed right now?
+ * The rows this process is running right now, with just enough job context
+ * for the sidebar indicator.
  *
- * `runningRowIds` is the live set the processor adds to before it starts a
- * row and removes from when it ends, so this is the same fact the Retry
- * button and the stranded branding read - not a second guess from a
- * persisted status. The sidebar indicator asks it over a tiny IPC.
+ * Read from `runningRowIds` rather than from the persisted `processing`
+ * status: a crash leftover is `processing` but not running, and the
+ * indicator must not name a job nothing is working on. `runningRowIds` is the
+ * live set the processor adds to before it starts a row and removes from when
+ * it ends, so this is the same fact the Retry button and the stranded
+ * branding read - not a second guess.
  */
-export function isQueueProcessing(): boolean {
-  return runningRowIds.size > 0
+export function runningQueueItems(): QueueRunningItem[] {
+  if (runningRowIds.size === 0) return []
+  const rows = new Map(getAIQueue().map((i) => [i.id, i]))
+  const out: QueueRunningItem[] = []
+  for (const id of runningRowIds) {
+    const item = rows.get(id)
+    if (!item) continue
+    const job = getJob(item.jobId)
+    out.push({
+      id: item.id,
+      type: item.type,
+      sectionName: item.sectionName,
+      jobTitle: job?.title ?? null,
+      jobCompany: job?.company ?? null,
+      jobLocation: job?.location ?? null
+    })
+  }
+  return out
 }

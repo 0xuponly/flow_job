@@ -421,6 +421,19 @@ export type QueueItemView = AIQueueItem & {
   stranded?: boolean
 }
 
+/**
+ * One queue row this process is running right now, as the sidebar indicator
+ * shows it. Mirrors `QueueRunningItem` in electron/types.ts.
+ */
+export interface QueueRunningItem {
+  id: number
+  type: AIQueueItem['type']
+  sectionName?: string
+  jobTitle: string | null
+  jobCompany: string | null
+  jobLocation: string | null
+}
+
 export const STATUS_COLORS: Record<JobStatus, string> = {
   sourced: '#6366f1',
   reviewing: '#8b5cf6',
