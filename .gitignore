@@ -23,6 +23,7 @@ CODEBASE_REVIEW.md
 # It only covers the default add, so `git add -f` or a tool that stages
 # paths directly still gets them in: read `git status` before committing.
 .hermes/
+.opencode/
 plans/
 BRIEF*.md
 
