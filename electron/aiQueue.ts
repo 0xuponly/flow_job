@@ -842,7 +842,7 @@ async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
             lastError: null
           })
           removeAIQueueItem(item.id)
-          await recordQueueCompletion(item, `document ${result.document_id}`)
+          await recordQueueCompletion(item)
           // P1.7 §2: chain the review, exactly as the `tailor_job_docs`
           // case does. Without this the cycle was verify -> regenerate ->
           // STOP: the rebuilt document was never reviewed again, so the
@@ -2619,8 +2619,10 @@ const COMPLETION_LABELS: Record<string, string> = {
  * actually happened goes in `full_message`, where expanding shows it.
  *
  * `detail` is the per-type extra the label cannot carry ("score 84",
- * "section Experience", the document id) and goes in the expanded payload,
- * not the one-line summary.
+ * "section Experience") and goes in the expanded payload, not the
+ * one-line summary. It is never an internal row id: `document 10589`
+ * names nothing the user can see or act on, and the row it points at may
+ * be gone by the time the notification is read.
  *
  * Never throws. The queue must not fail for want of a notification: both
  * modules are imported here rather than at the top of the file so a test or

@@ -2210,6 +2210,11 @@ describe('completion notifications', () => {
     // ...and each job is its own stack.
     expect(job7[0].group_key).not.toBe(job8[0].group_key)
     expect(job8[0].message).toBe('Engineer 8 - Acme 8')
+    // The payload names what happened, not the internal row it happened
+    // to: "(document 1)" is meaningless to the user and may be gone by the
+    // time they read it.
+    const cvRow = job7.find((n) => n.full_message.includes('CV generated'))
+    expect(cvRow?.full_message).toBe('Engineer 7 - Acme 7: CV generated.')
   })
 
   it('does not notify for a fit score, which is background bookkeeping', async () => {
