@@ -913,10 +913,11 @@ describe('web3.career detail URL import', () => {
 // Shape of a real CryptoJobsList detail page (DOM dumped 2026-12-15 for
 // the Altitude DP risk-analyst posting). The title is the page's only
 // h1 and carries data-component-name="jobTitle"; the company sits in an
-// h2 linking to /companies/...; and the first h2 with a Tailwind
-// `text-*` class is a section heading ("AI role summary"), not the
-// title. The JSON-LD JobPosting is present and correct, as on the real
-// page.
+// h2 linking to /companies/...; the first h2 with a Tailwind `text-*`
+// class is a section heading ("AI role summary"), not the title; and the
+// first h3 is the application form, with the actual job body in
+// JobView_description further down. The JSON-LD JobPosting is present
+// and correct, as on the real page.
 const CRYPTOJOBSLIST_JOB_HTML = `<!doctype html>
 <html>
 <head>
@@ -941,27 +942,56 @@ const CRYPTOJOBSLIST_JOB_HTML = `<!doctype html>
     <span class="flex justify-start items-center md:w-full"><a href="/companies/altitude-dp">Altitude DP</a></span>
   </h2>
   <h2 id="job-summary" class="m-0 text-sm font-semibold tracking-wide uppercase text-foreground/60">AI role summary</h2>
-  <p>Our client is a DeFi hedge fund. The risk analyst takes apart strategies and positions, works out where and under what conditions the fund could lose money, and proposes concrete ways to manage that risk.</p>
-  <h3>Job description</h3>
-  <p>We are hiring a risk analyst for our DeFi hedge fund: someone who knows both DeFi and traditional finance well. You will assess concentration, correlations, and shared sources of risk across positions, test scenarios, and propose position sizes and limits.</p>
+  <h3 class="text-2xl !m-0">Application Form</h3>
+  <form><label>First Name</label><input name="first_name"><label>Resume/CV</label><input type="file"></form>
+  <div class="JobView_description__DP1X0"><p>We are hiring a risk analyst for our DeFi hedge fund: someone who knows both DeFi and traditional finance well.</p><p>The core of the job is to take apart the fund's strategies and positions, work out where and under what conditions we could lose money, and propose concrete ways to manage that risk.</p><ul><li>Assess concentration, correlations, and shared sources of risk.</li><li>Propose position sizes, limits, and the metrics to monitor.</li></ul></div>
+  <section aria-labelledby="job-interview-questions"><h2 id="job-interview-questions" class="mb-1">Practice interview questions</h2></section>
+  <h3 class="text-xl">Risk Analyst — DeFi Hedge Fund at Altitude DP: FAQ</h3>
+  <h3 itemprop="name" class="inline text-lg">Is the Risk Analyst role remote?</h3>
+  <p>Yes — Altitude DP is hiring this role as a remote role.</p>
   <footer>Altitude DP</footer>
 </body>
 </html>`
 
+// The same page with the JSON-LD description removed, so the HTML
+// fallback is the only possible source for the job body.
+const CRYPTOJOBSLIST_NO_LD_DESC_HTML = CRYPTOJOBSLIST_JOB_HTML.replace(
+  /\s*"description": "We are hiring[^"]*",/,
+  ''
+)
+
 describe('CryptoJobsList detail URL import', () => {
-  it('takes the job title from the h1, not from a section heading', async () => {
+  const URL_ = 'https://cryptojobslist.com/jobs/risk-analyst-defi-hedge-fund-remote-at-altitude-dp-2'
+
+  async function scrape(html: string) {
     const originalFetch = global.fetch
-    global.fetch = vi.fn(async () => new Response(CRYPTOJOBSLIST_JOB_HTML, { status: 200 })) as unknown as typeof fetch
+    global.fetch = vi.fn(async () => new Response(html, { status: 200 })) as unknown as typeof fetch
     try {
-      const result = await scrapeJobFromUrl(
-        'https://cryptojobslist.com/jobs/risk-analyst-defi-hedge-fund-remote-at-altitude-dp-2'
-      )
-      expect(result.title).toBe('Risk Analyst — DeFi Hedge Fund')
-      expect(result.company).toBe('Altitude DP')
-      expect(result.source).toBe('CryptoJobsList')
+      return await scrapeJobFromUrl(URL_)
     } finally {
       global.fetch = originalFetch
     }
+  }
+
+  it('takes the job title from the h1, not from a section heading', async () => {
+    const result = await scrape(CRYPTOJOBSLIST_JOB_HTML)
+    expect(result.title).toBe('Risk Analyst — DeFi Hedge Fund')
+    expect(result.company).toBe('Altitude DP')
+    expect(result.source).toBe('CryptoJobsList')
+  })
+
+  it('takes the description from the job body, not the application form', async () => {
+    const result = await scrape(CRYPTOJOBSLIST_JOB_HTML)
+    expect(result.description).toContain('We are hiring a risk analyst')
+    expect(result.description).not.toContain('Application Form')
+    expect(result.description).not.toContain('FAQ')
+  })
+
+  it('reads the job body from JobView_description when structured data has none', async () => {
+    const result = await scrape(CRYPTOJOBSLIST_NO_LD_DESC_HTML)
+    expect(result.description?.startsWith('We are hiring a risk analyst')).toBe(true)
+    expect(result.description).toContain('propose concrete ways to manage that risk')
+    expect(result.description).not.toContain('First Name')
   })
 })
 

@@ -1249,12 +1249,19 @@ function applyCryptoJobsList(result: ScrapedJob, html: string): void {
   else if (!result.title && h2Title) result.title = decodeHtmlEntities(h2Title[1].trim())
   if (companyMatch) result.company = decodeHtmlEntities(companyMatch[1].trim())
 
-  const contentMatch = html.match(
-    /<h3[^>]*>[\s\S]*?<\/h3>([\s\S]*?)(?:Listed in:|Discuss on|Top Cities for|<footer)/i
-  )
-  if (contentMatch) {
-    const desc = stripHtml(contentMatch[1]).trim()
-    if (desc.length > 80) result.description = desc
+  // The job body lives in JobView_description. The old pattern started
+  // at the FIRST h3 - which on the current page is the application form -
+  // and ran to the footer, so it captured the form, the FAQ and the chat
+  // widget. Structured data already carries the description when present;
+  // this precise block only fills a gap.
+  if (!result.description) {
+    const contentMatch = html.match(
+      /<div[^>]*class="[^"]*JobView_description[^"]*"[^>]*>([\s\S]*?)<\/div>/i
+    )
+    if (contentMatch) {
+      const desc = stripHtml(contentMatch[1]).trim()
+      if (desc.length > 80) result.description = desc
+    }
   }
 
   const salaryMatch = html.match(/(\d+k-\d+k\/year|\d+k-\d+k\/month|\d+-\d+\/hour)/i)
