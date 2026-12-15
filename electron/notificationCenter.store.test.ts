@@ -39,7 +39,7 @@ vi.mock('electron', () => ({
   }
 }))
 
-import { loadStore, reloadStore } from './database'
+import { loadStore, reloadStore, migrateCompletionNotificationNamesV1 } from './database'
 import {
   addNotification,
   listActiveNotifications,
@@ -977,6 +977,62 @@ describe('the store migration', () => {
     writeLegacyStore([{ ...legacyRow, type: undefined, source: undefined }])
     expect(() => reloadStore()).not.toThrow()
     expect(listActiveNotifications().rows[0].group_key).toBe('||content review failed: # errors: # rate limited, # other.')
+  })
+})
+
+describe('the completion-name migration', () => {
+  /**
+   * A completion row as the queue wrote it before titles named the posting:
+   * the title is the process type, and the payload opens with that title
+   * followed by " for <job line>".
+   */
+  const legacyCompletion = {
+    id: 1,
+    type: 'success',
+    source: 'ai',
+    message: 'CV generated',
+    full_message: 'CV generated for Staff Engineer - Acme (document 11).',
+    created_at: 1_700_000_000_000,
+    dismissed_at: null,
+    group_key: 'success|ai|job 7',
+    job: JOB
+  }
+
+  it('renames a completion row to its job and company, keeping the payload', () => {
+    writeLegacyStore([legacyCompletion])
+    reloadStore()
+
+    expect(migrateCompletionNotificationNamesV1()).toEqual({ renamed: 1 })
+
+    const [row] = listActiveNotifications().rows
+    expect(row.message).toBe('Staff Engineer - Acme')
+    // Only the title: the payload is the record of what happened.
+    expect(row.full_message).toBe(legacyCompletion.full_message)
+  })
+
+  it('touches nothing else, and does not run again', () => {
+    writeLegacyStore([
+      legacyCompletion,
+      // Already named by the posting: the new format.
+      {
+        ...legacyCompletion,
+        id: 2,
+        message: 'Staff Engineer - Acme',
+        full_message: 'Staff Engineer - Acme: CV generated.'
+      },
+      // Same title text, but not a completion.
+      { ...legacyCompletion, id: 3, type: 'error' }
+    ])
+    reloadStore()
+
+    expect(migrateCompletionNotificationNamesV1()).toEqual({ renamed: 1 })
+    // The flag is the gate: a second startup must not rewrite the store.
+    expect(migrateCompletionNotificationNamesV1()).toEqual({ renamed: 0 })
+    expect(listActiveNotifications().rows.map((r) => r.message).sort()).toEqual([
+      'CV generated',
+      'Staff Engineer - Acme',
+      'Staff Engineer - Acme'
+    ])
   })
 })
 

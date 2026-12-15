@@ -1790,6 +1790,18 @@ function runDeferredStoreWork(): void {
     log.startup.error('Disabled-boards migration v2 failed:', err)
   }
 
+  // One-shot: title completion notifications by job and company, as the
+  // queue writes them now, instead of the process type they used to carry.
+  // Idempotent, flag-gated.
+  try {
+    const completionMig = db.migrateCompletionNotificationNamesV1()
+    if (completionMig.renamed > 0) {
+      log.startup.info(`Renamed ${completionMig.renamed} completion notification(s) to their job and company.`)
+    }
+  } catch (err) {
+    log.startup.error('Completion notification name migration failed:', err)
+  }
+
   // One-shot: annualize legacy salary strings ("$43/hour" → "$86,000",
   // "CAD Monthly" → annual equivalent, etc.) on first load with a
   // populated store. Idempotent — gated by a flag. New jobs added

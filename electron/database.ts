@@ -3289,3 +3289,46 @@ async function runRelink(
   }
   return { scanned: candidates.length, updated, skipped, errors, alreadyMigrated: false }
 }
+
+/**
+ * One-shot: rename completion notifications written before they were
+ * named by the posting.
+ *
+ * The queue used to title a completion with the kind of work ("CV
+ * generated", "Document review finished", ...). The drawer names a
+ * collapsed stack after its newest member, so a job's stack kept renaming
+ * itself as different work finished. Titles are now "<job title> -
+ * <company>" and the kind moved into the payload, but rows already on disk
+ * are durable by design and do not rewrite themselves: without this, a
+ * restarted app keeps showing the old titles for up to the 30-day purge.
+ *
+ * Matched structurally, not by a list of old titles: an old row's payload
+ * begins "<its title> for ", which the new format ("<job line>: <what
+ * happened>") never does. A row written by a future producer with a
+ * different title is therefore not caught by a stale string list. Only the
+ * title changes; the payload, timestamp and job snapshot are the record
+ * and are left exactly as written.
+ *
+ * Gated and idempotent, like the other one-shots in this file.
+ */
+export function migrateCompletionNotificationNamesV1(): { renamed: number } {
+  const s = loadStore()
+  if (s.settings.completion_notification_names_migrated_v1 === '1') {
+    return { renamed: 0 }
+  }
+  let renamed = 0
+  for (const row of s.notifications) {
+    if (row.type !== 'success' || row.source !== 'ai') continue
+    if (typeof row.group_key !== 'string' || !row.group_key.startsWith('success|ai|job ')) continue
+    if (typeof row.message !== 'string' || typeof row.full_message !== 'string') continue
+    if (!row.full_message.startsWith(`${row.message} for `)) continue
+    const jobLine = [row.job?.job_title, row.job?.job_company]
+      .filter((v): v is string => typeof v === 'string' && v.trim() !== '')
+      .join(' - ')
+    row.message = jobLine || `Job ${row.job?.job_id ?? ''}`.trim()
+    renamed++
+  }
+  s.settings.completion_notification_names_migrated_v1 = '1'
+  persistStore()
+  return { renamed }
+}

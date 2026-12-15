@@ -207,11 +207,11 @@ const INVENTORY: Record<string, { line: number; manual: boolean; present?: boole
     { line: 988, manual: true, present: true, why: 'tailor:quickApply — Quick Apply, which has NO direct call at all' }
   ],
   'electron/aiQueue.ts': [
-    { line: 856, manual: false, why: 'processor: generation finished, chain the review' },
-    { line: 913, manual: false, why: 'processor: review failed, auto-regenerate the document' },
-    { line: 1013, manual: false, why: 'processor: tailor_job_docs finished, review each new document' },
+    { line: 857, manual: false, why: 'processor: generation finished, chain the review' },
+    { line: 919, manual: false, why: 'processor: review failed, auto-regenerate the document' },
+    { line: 1020, manual: false, why: 'processor: tailor_job_docs finished, review each new document' },
     {
-      line: 1046,
+      line: 1053,
       manual: true,
       why:
         "processor: a lane tailor_job_docs' provider REFUSED, so the missing " +
@@ -226,7 +226,7 @@ const INVENTORY: Record<string, { line: number; manual: boolean; present?: boole
         'it can enqueue anything, so there is nothing here to inherit.'
     },
     {
-      line: 1048,
+      line: 1055,
       manual: true,
       why: 'the same handoff for the cover-letter half'
     }
@@ -1098,9 +1098,9 @@ it('agrees with the tree, producer for producer and fan-out included', () => {
     // and from the comment.
     const automatic = callSites().filter((c) => !c.manual)
     expect(automatic.map((c) => `${c.where}:${c.line}`).sort()).toEqual([
-      'electron/aiQueue.ts:1013',
-      'electron/aiQueue.ts:856',
-      'electron/aiQueue.ts:913',
+      'electron/aiQueue.ts:1020',
+      'electron/aiQueue.ts:857',
+      'electron/aiQueue.ts:919',
       'electron/docsAutoQueue.ts:253',
       'electron/fitAutoScore.ts:191',
       'electron/fitScorer.ts:136',
@@ -1119,8 +1119,8 @@ it('agrees with the tree, producer for producer and fan-out included', () => {
       new RegExp(`There are ${WORDS[automatic.length]} automatic producers`)
     )
     // Every producer it names, including the fan-out this comment used
-    // to omit (aiQueue.ts:1013 — a different producer from the
-    // generation → review chaining at :856, which fires for a directly
+    // to omit (aiQueue.ts:1020 — a different producer from the
+    // generation → review chaining at :857, which fires for a directly
     // queued generate_*). Both line numbers are the INVENTORY's, and the
     // two assertions above are what makes saying so here honest: a stale
     // number in this comment would be the same rot the case exists to

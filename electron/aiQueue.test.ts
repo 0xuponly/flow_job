@@ -116,6 +116,13 @@ vi.mock('./database', () => ({
 
 }))
 
+// The queue records finished work in the notification centre. The store is
+// stubbed so a test can read what it was asked to write without a real
+// (encrypted) store, and the badge ping is observed rather than sent to a
+// BrowserWindow that does not exist here.
+vi.mock('./notifications', () => ({ addNotification: vi.fn(() => ({ id: 1 })) }))
+vi.mock('./notifyStoreChanged', () => ({ notifyStoreChanged: vi.fn() }))
+
 import { AUTO_REGEN_MAX, AUTO_REVIVE_COOLDOWN_MS, AUTO_REVIVE_MAX } from './types'
 import { withAiOperation, setAiOperationConcurrencyForTests } from './ai'
 import { withTargetLock, documentTargetKey } from './targetLock'
@@ -124,7 +131,11 @@ import { scoreOneJobInBackground } from './fitScorer'
 import { tailorJobDocsForJob } from './tailorJobDocs'
 import { getAIQueue, updateAIQueueItem, removeAIQueueItem, addAIQueueItem, clearAIQueue, getJob, getDocument, listJobDocuments, getDocumentAutoRegenAttempts, bumpDocumentAutoRegenAttempts } from './database'
 import { RateLimitError, tailorDocument, verifyDocumentContent } from './ai'
+import { addNotification } from './notifications'
+import { notifyStoreChanged } from './notifyStoreChanged'
 
+const mockedNotify = vi.mocked(addNotification)
+const mockedStoreChanged = vi.mocked(notifyStoreChanged)
 const mockedScore = vi.mocked(scoreOneJobInBackground)
 const mockedGetQueue = vi.mocked(getAIQueue)
 const mockedUpdate = vi.mocked(updateAIQueueItem)
@@ -2133,5 +2144,79 @@ describe('concurrent queue dispatch and target locks', () => {
     releaseSecond()
     await pass
     expect(finished).toEqual(expect.arrayContaining([1, 2, 3]))
+  })
+})
+
+describe('completion notifications', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockedGetQueue.mockReturnValue([])
+    mockedGetJob.mockImplementation((id: number) => scoredJob({ id, score: null, fit_source: null }))
+    mockedListDocuments.mockReturnValue([])
+  })
+
+  it('records a finished item as a success notification carrying the job', async () => {
+    mockedGetQueue.mockReturnValue([queueItem({ id: 'g1', type: 'tailor_job_docs', jobId: 7 })])
+    mockedTailor.mockResolvedValue({ cvId: 11, clId: 12, ms_cv: 0, ms_cl: 0, refused: null })
+
+    await processQueue()
+
+    expect(mockedNotify).toHaveBeenCalledTimes(1)
+    expect(mockedNotify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'success',
+        source: 'ai',
+        // Named by the posting, not by the process type: the stack is per
+        // job, so its line must not change as different work finishes.
+        message: 'Engineer - Acme',
+        full_message: 'Engineer - Acme: CV and cover letter generated.',
+        // The job snapshot the centre cites, not a bare id.
+        job: expect.objectContaining({ job_id: 7, job_title: 'Engineer' })
+      })
+    )
+    // The badge is the only on-screen sign of an unseen row: a record
+    // without the ping is durable and invisible.
+    expect(mockedStoreChanged).toHaveBeenCalled()
+  })
+
+  it('stacks completions for one job and keeps different jobs in different stacks', async () => {
+    mockedGetJob.mockImplementation((id: number) =>
+      scoredJob({ id, title: `Engineer ${id}`, company: `Acme ${id}`, score: null, fit_source: null })
+    )
+    mockedGetQueue.mockReturnValue([
+      queueItem({ id: 'g1', type: 'tailor_job_docs', jobId: 7 }),
+      queueItem({ id: 'g2', type: 'generate_cv', jobId: 7 }),
+      queueItem({ id: 'g3', type: 'tailor_job_docs', jobId: 8 })
+    ])
+    mockedTailor.mockResolvedValue({ cvId: 11, clId: 12, ms_cv: 0, ms_cl: 0, refused: null })
+    mockedTailorDoc.mockResolvedValue({ content: 'x', document_id: 1 } as never)
+
+    await processQueue()
+
+    const rows = mockedNotify.mock.calls.map(([n]) => n)
+    const job7 = rows.filter((n) => n.job?.job_id === 7)
+    const job8 = rows.filter((n) => n.job?.job_id === 8)
+    expect(job7).toHaveLength(2)
+    expect(job8).toHaveLength(1)
+    // Two completions for one job collapse onto one line in the drawer...
+    expect(new Set(job7.map((n) => n.group_key)).size).toBe(1)
+    // ...whose name is the posting and does not depend on which type of
+    // work finished: both rows say the same line, though one is a tailor
+    // and the other a CV generation.
+    expect(new Set(job7.map((n) => n.message))).toEqual(new Set(['Engineer 7 - Acme 7']))
+    // ...and each job is its own stack.
+    expect(job7[0].group_key).not.toBe(job8[0].group_key)
+    expect(job8[0].message).toBe('Engineer 8 - Acme 8')
+  })
+
+  it('does not notify for a fit score, which is background bookkeeping', async () => {
+    mockedGetQueue.mockReturnValue([queueItem({ id: 's1', type: 'score_fit', jobId: 42 })])
+    mockedScore.mockResolvedValue(
+      scoredJob({ id: 42, score: 0.8, fit_source: 'llm', fit_score_version: 3 }) as never
+    )
+
+    await processQueue()
+
+    expect(mockedNotify).not.toHaveBeenCalled()
   })
 })

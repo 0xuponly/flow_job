@@ -841,6 +841,7 @@ async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
             lastError: null
           })
           removeAIQueueItem(item.id)
+          await recordQueueCompletion(item, `document ${result.document_id}`)
           // P1.7 §2: chain the review, exactly as the `tailor_job_docs`
           // case does. Without this the cycle was verify -> regenerate ->
           // STOP: the rebuilt document was never reviewed again, so the
@@ -863,6 +864,7 @@ async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
           }
           await regenerateSection(item.documentId, item.sectionName, item.jobId, item.extraContext, undefined, opts)
           removeAIQueueItem(item.id)
+          await recordQueueCompletion(item, `section ${item.sectionName}`)
           break
         }
         case 'verify': {
@@ -877,6 +879,10 @@ async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
           }
           const result = await verifyDocumentContent(item.jobId, item.documentId, doc.type, opts)
           removeAIQueueItem(item.id)
+          await recordQueueCompletion(
+            item,
+            result.kind === 'review' ? `score ${result.score}` : 'no review'
+          )
           // P1.7 §2: review < PASSING_REVIEW_SCORE triggers one
           // auto-regeneration of the SAME doc type, bounded by
           // AUTO_REGEN_MAX attempts. A `skip` result (deleted document,
@@ -992,6 +998,7 @@ async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
           const { recomputeJobStatusFromDocs } = await import('./database')
           recomputeJobStatusFromDocs(item.jobId)
           removeAIQueueItem(item.id)
+          await recordQueueCompletion(item)
           // P1.7 §1: enqueue the AI review for the documents we just
           // generated. Doing it HERE (not at auto-enqueue time) is what
           // makes generation and review sequential per job: the review
@@ -2569,4 +2576,94 @@ export function runningQueueItems(): QueueRunningItem[] {
     })
   }
   return out
+}
+
+/**
+ * What one finished queue item did, for the notification's expanded payload.
+ *
+ * NOT the notification's name. The collapsed line is the newest member's
+ * `message` (src/notifications/grouping.ts), and the stack is per job - so
+ * naming a row after its process type would rename the whole stack every
+ * time a different kind of work finished, and the first completion would
+ * be the name the user sees for all of them. The name is the posting
+ * (`recordQueueCompletion`); this is the sentence that says what happened
+ * inside it.
+ *
+ * `score_fit` is deliberately absent. It is background bookkeeping that
+ * runs for every job in the database, and giving each one a notification
+ * would bury the document work - and every real failure - under hundreds
+ * of rows nobody acts on. Add it here if that judgement is ever wrong:
+ * the stacking already handles the volume.
+ */
+const COMPLETION_LABELS: Record<string, string> = {
+  generate_cv: 'CV generated',
+  generate_cover_letter: 'Cover letter generated',
+  regenerate_section: 'CV section regenerated',
+  verify: 'Document review finished',
+  tailor_job_docs: 'CV and cover letter generated'
+}
+
+/**
+ * Record a finished queue item in the notification centre.
+ *
+ * Called on the success path only, right after the row is retired - a
+ * failure already has its own record on the queue row and its own stall
+ * notification, and this is the positive half the centre never had.
+ *
+ * The row is NAMED by the posting - job title and company - because the
+ * stack is per job and the drawer shows its newest member's message. A
+ * name that changed with the last completed process type would mean the
+ * same stack read "CV generated" one minute and "Document review finished"
+ * the next, and the first completion would stand for all the rest. What
+ * actually happened goes in `full_message`, where expanding shows it.
+ *
+ * `detail` is the per-type extra the label cannot carry ("score 84",
+ * "section Experience", the document id) and goes in the expanded payload,
+ * not the one-line summary.
+ *
+ * Never throws. The queue must not fail for want of a notification: both
+ * modules are imported here rather than at the top of the file so a test or
+ * a host that stubs the store cannot fail the queue's own module load, and
+ * the whole body is guarded the way every other log call in this file is.
+ */
+async function recordQueueCompletion(item: AIQueueItem, detail?: string): Promise<void> {
+  const label = COMPLETION_LABELS[item.type]
+  if (!label) return
+  try {
+    const { addNotification } = await import('./notifications')
+    const { notifyStoreChanged } = await import('./notifyStoreChanged')
+    const job = getJob(item.jobId)
+    const jobLine =
+      [job?.title, job?.company]
+        .filter((v): v is string => typeof v === 'string' && v.trim() !== '')
+        .join(' - ') || `Job ${item.jobId}`
+    addNotification({
+      type: 'success',
+      source: 'ai',
+      message: jobLine,
+      full_message: `${jobLine}: ${label}${detail ? ` (${detail})` : ''}.`,
+      // The stack: one group per posting, whatever kind of work finished.
+      // Digits in an explicit key are NOT normalised (that only happens to
+      // derived ones), so job 12 and job 120 cannot collide.
+      group_key: `success|ai|job ${item.jobId}`,
+      job: {
+        job_id: item.jobId,
+        job_title: job?.title ?? null,
+        job_company: job?.company ?? null,
+        job_location: job?.location ?? null
+      }
+    })
+    // The badge is the only thing on screen that says "there is something
+    // you have not seen"; without the ping the row is durable and invisible
+    // until the drawer is opened by hand.
+    notifyStoreChanged()
+  } catch (err) {
+    try {
+      log.ai.warn(
+        `aiQueue: could not record the completion of item ${item.id}: ${err instanceof Error ? err.message : String(err)}`
+      )
+    } catch {
+      /* logging must never break the queue */
+    }
+  }
 }
