@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNotifications } from './NotificationsProvider'
-import { groupCountLabel, groupNotifications, type NotificationGroup } from './grouping'
+import {
+  groupCountLabel,
+  groupNotifications,
+  rollupNotifications,
+  type NotificationGroup,
+  type NotificationRollup,
+} from './grouping'
 import QueuePanel from './QueuePanel'
 import { notify } from '../components/Notifications'
 import { api } from '../api'
@@ -219,6 +225,95 @@ function GroupRow({ group, onDismiss, onDismissGroup }: GroupProps) {
   )
 }
 
+interface RollupProps {
+  rollup: NotificationRollup
+  onDismiss: (id: number) => void
+  onDismissGroup: (ids: number[]) => void
+}
+
+/**
+ * The outer layer: every job's completion stack under one line.
+ *
+ * Collapsed by default - that is what "roll up" means - and expanding
+ * shows the per-job groups, each of which expands again to its
+ * occurrences. The × dismisses every occurrence inside, because a rollup
+ * the user wants gone is all of it; dismissing job by job would be the
+ * same click repeated once per stack.
+ */
+function RollupRow({ rollup, onDismiss, onDismissGroup }: RollupProps) {
+  const [expanded, setExpanded] = useState(false)
+  const jobCount = rollup.groups.length
+  // The badge counts JOBS here, not occurrences: a rollup groups postings,
+  // and the per-job lines inside already carry their own occurrence
+  // counts. One number per layer, each counting what that layer holds.
+  const countLabel = groupCountLabel(jobCount)
+  const allIds = rollup.groups.flatMap((g) => g.occurrences.map((r) => r.id))
+
+  return (
+    <li
+      className="notif-rollup"
+      data-testid="notif-rollup"
+      style={{
+        border: '1px solid var(--border)',
+        borderRadius: 6,
+        padding: 12,
+        marginBottom: 8,
+        background: 'var(--bg-elevated)',
+      }}
+    >
+      <div
+        onClick={() => setExpanded((v) => !v)}
+        style={{ cursor: 'pointer', display: 'flex', justifyContent: 'space-between', gap: 8 }}
+      >
+        <div style={{ flex: 1 }}>
+          <div style={{ fontSize: 14, color: 'var(--text)' }}>{rollup.message}</div>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
+            {jobCount} job{jobCount === 1 ? '' : 's'} · {rollup.count} notification
+            {rollup.count === 1 ? '' : 's'} · {formatTime(rollup.latestAt)}
+          </div>
+        </div>
+        {countLabel && (
+          <span
+            data-testid="notif-rollup-count"
+            aria-label={`${jobCount} jobs`}
+            style={{
+              fontSize: 12,
+              fontWeight: 600,
+              color: 'var(--text-muted)',
+              alignSelf: 'flex-start',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {countLabel}
+          </span>
+        )}
+        <button
+          type="button"
+          aria-label="Dismiss all job completion notifications"
+          onClick={(e) => { e.stopPropagation(); onDismissGroup(allIds) }}
+          style={dismissButtonStyle}
+        >
+          ×
+        </button>
+      </div>
+      {expanded && (
+        <div data-testid="notif-rollup-groups" style={{ marginTop: 8 }}>
+          <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+            {rollup.groups.map((group) => (
+              <GroupRow
+                key={group.key}
+                group={group}
+                onDismiss={onDismiss}
+                onDismissGroup={onDismissGroup}
+              />
+            ))}
+          </ul>
+        </div>
+      )}
+    </li>
+  )
+}
+
 type Panel = 'notifications' | 'queue'
 
 const QUEUE_POLL_MS = 10000
@@ -343,6 +438,7 @@ export default function NotificationDrawer() {
   if (!mounted || !isOpen) return null
 
   const groups = groupNotifications(list)
+  const entries = rollupNotifications(groups)
 
   // The list, or nothing at all when there is nothing to be honest about.
   //
@@ -367,14 +463,23 @@ export default function NotificationDrawer() {
   if (list.length > 0) {
     body = (
       <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
-        {groups.map((group) => (
-          <GroupRow
-            key={group.key}
-            group={group}
-            onDismiss={dismiss}
-            onDismissGroup={dismissGroup}
-          />
-        ))}
+        {entries.map((entry) =>
+          entry.kind === 'rollup' ? (
+            <RollupRow
+              key={entry.rollup.key}
+              rollup={entry.rollup}
+              onDismiss={dismiss}
+              onDismissGroup={dismissGroup}
+            />
+          ) : (
+            <GroupRow
+              key={entry.group.key}
+              group={entry.group}
+              onDismiss={dismiss}
+              onDismissGroup={dismissGroup}
+            />
+          )
+        )}
       </ul>
     )
   } else if (!loadError && unreadable === 0) {
@@ -559,7 +664,7 @@ export default function NotificationDrawer() {
         </div>
         <footer style={{ padding: 12, borderTop: '1px solid var(--border)', color: 'var(--text-muted)', fontSize: 12, textAlign: 'center' }}>
           {panel === 'notifications'
-            ? notificationsFooter(list.length, groups.length)
+            ? notificationsFooter(list.length, entries.length)
             : (queue.length === 0 ? '0 queued tasks' : `${queue.length} queued task${queue.length === 1 ? '' : 's'}`)}
         </footer>
       </aside>

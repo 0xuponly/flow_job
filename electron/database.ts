@@ -7,7 +7,7 @@ import { formatLocation, canonicalizeCountry, countryNameFromCode, decodeEntitie
 import { normalizeEmploymentType, normalizeWorkMode } from './employmentType'
 import { matchGradeFor } from './matchGrade'
 import { nextStatusFromDocs } from './docStatus'
-import { notificationGroupKey } from './notificationGroup'
+import { notificationGroupKey, isCompletionGroupKey, COMPLETION_ROLLUP_KEY } from './notificationGroup'
 import { DEFAULT_DISABLED_BOARDS, DEFAULT_DISABLED_BOARDS_V1, DEFAULT_DISABLED_BOARDS_V2_ADDITIONS, unionDisabledBoards } from './boards'
 import { providerKey, providerKeyMoved } from './providerKey'
 import { isCooldownBlockedMessage } from './cooldownBlock'
@@ -430,6 +430,17 @@ export function loadStore(): Store {
     for (const row of store.notifications) {
       if (typeof row.group_key !== 'string' || row.group_key === '') {
         row.group_key = notificationGroupKey(row.type, row.source, row.message)
+      }
+      // The rollup above the per-job completion stacks. Backfilled here
+      // rather than only at insert time so the stacks already in the store
+      // - written before the rollup existed - nest like new ones. The
+      // parent is a function of the child key, so this is idempotent and
+      // needs no flag: a row that already has one is left alone.
+      if (
+        (typeof row.parent_group_key !== 'string' || row.parent_group_key === '') &&
+        isCompletionGroupKey(row.group_key)
+      ) {
+        row.parent_group_key = COMPLETION_ROLLUP_KEY
       }
     }
     if (typeof store.settings.auto_scan_enabled !== 'boolean') {
@@ -3319,7 +3330,7 @@ export function migrateCompletionNotificationNamesV1(): { renamed: number } {
   let renamed = 0
   for (const row of s.notifications) {
     if (row.type !== 'success' || row.source !== 'ai') continue
-    if (typeof row.group_key !== 'string' || !row.group_key.startsWith('success|ai|job ')) continue
+    if (!isCompletionGroupKey(row.group_key)) continue
     if (typeof row.message !== 'string' || typeof row.full_message !== 'string') continue
     if (!row.full_message.startsWith(`${row.message} for `)) continue
     const jobLine = [row.job?.job_title, row.job?.job_company]

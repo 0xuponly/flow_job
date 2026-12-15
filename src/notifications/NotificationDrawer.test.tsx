@@ -776,3 +776,58 @@ describe('QueuePanel windowed rendering', () => {
     expect(screen.getByRole('button', { name: 'Show fewer' })).toBeInTheDocument()
   })
 })
+
+describe('job completion rollup', () => {
+  const ROLLUP = 'success|ai|jobs'
+
+  function completion(id: number, jobId: number, message: string, createdAt: number): NotificationRow {
+    return row({
+      id,
+      message,
+      type: 'success',
+      source: 'ai',
+      group_key: `success|ai|job ${jobId}`,
+      parent_group_key: ROLLUP,
+      created_at: createdAt,
+    })
+  }
+
+  it('shows one Jobs finished line, and the job stacks only after expanding it', async () => {
+    mockApi.notificationsList.mockResolvedValue({ rows: [
+      completion(1, 7, 'Staff Engineer - Acme', 1),
+      completion(2, 8, 'Designer - Globex', 2),
+    ]})
+    await openDrawer()
+
+    expect(await screen.findByText('Jobs finished')).toBeInTheDocument()
+    // The per-job lines are inside the rollup, not on the top-level list.
+    expect(screen.queryByText('Staff Engineer - Acme')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByText('Jobs finished'))
+    expect(await screen.findByText('Staff Engineer - Acme')).toBeInTheDocument()
+    expect(screen.getByText('Designer - Globex')).toBeInTheDocument()
+  })
+
+  it('says Job finished when the rollup holds one job', async () => {
+    mockApi.notificationsList.mockResolvedValue({ rows: [completion(1, 7, 'Staff Engineer - Acme', 1)] })
+    await openDrawer()
+    expect(await screen.findByText('Job finished')).toBeInTheDocument()
+  })
+
+  it('dismissing the rollup dismisses every occurrence inside it', async () => {
+    mockApi.notificationsList.mockResolvedValue({ rows: [
+      completion(1, 7, 'Staff Engineer - Acme', 1),
+      completion(2, 7, 'Staff Engineer - Acme', 2),
+      completion(3, 8, 'Designer - Globex', 3),
+    ]})
+    mockApi.notificationsDismissMany.mockResolvedValue({ updated: 3 })
+    await openDrawer()
+
+    fireEvent.click(await screen.findByLabelText('Dismiss all job completion notifications'))
+    // Every id, in the drawer's own newest-first order - the set is what
+    // matters, the order is just where they were found.
+    const { ids } = mockApi.notificationsDismissMany.mock.calls[0][0]
+    expect([...ids].sort()).toEqual([1, 2, 3])
+  })
+})
+

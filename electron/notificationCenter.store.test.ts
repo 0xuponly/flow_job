@@ -1036,6 +1036,48 @@ describe('the completion-name migration', () => {
   })
 })
 
+describe('the completion rollup', () => {
+  const completion = {
+    id: 1,
+    type: 'success',
+    source: 'ai',
+    message: 'Staff Engineer - Acme',
+    full_message: 'Staff Engineer - Acme: CV generated.',
+    created_at: 1_700_000_000_000,
+    dismissed_at: null,
+    group_key: 'success|ai|job 7',
+    job: JOB
+  }
+
+  it('is stored with the row it belongs to, and survives a restart', async () => {
+    addNotification({
+      type: 'success',
+      source: 'ai',
+      message: 'Staff Engineer - Acme',
+      full_message: 'Staff Engineer - Acme: CV generated.',
+      group_key: 'success|ai|job 7',
+      parent_group_key: 'success|ai|jobs',
+      job: JOB
+    })
+
+    await restartApp()
+
+    expect(listActiveNotifications().rows[0].parent_group_key).toBe('success|ai|jobs')
+  })
+
+  it('is backfilled onto completion stacks written before it existed', () => {
+    writeLegacyStore([completion])
+    reloadStore()
+    expect(listActiveNotifications().rows[0].parent_group_key).toBe('success|ai|jobs')
+  })
+
+  it('is left off every other row', () => {
+    writeLegacyStore([{ ...legacyRow }])
+    reloadStore()
+    expect(listActiveNotifications().rows[0].parent_group_key).toBeUndefined()
+  })
+})
+
 describe('dismissing a group', () => {
   function flood(count: number, message: string): number[] {
     const ids: number[] = []

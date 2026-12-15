@@ -537,6 +537,10 @@ export interface NotificationRow {
   created_at: number
   dismissed_at: number | null
   group_key: string
+  // The layer this row rolls up into, when the centre nests one group above
+  // another. Written by the main process and read verbatim here; absent
+  // means no parent. See the same field in electron/types.ts.
+  parent_group_key?: string
   // No occurrence counter, deliberately. One row is one thing that went
   // wrong, so a row has nothing to count: a repeat of the same thing is
   // not folded into the row with a number on it, it simply does not become

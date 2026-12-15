@@ -191,3 +191,42 @@ function part(value: string | null | undefined): string {
   const s = typeof value === 'string' ? value : ''
   return `${Buffer.byteLength(s, 'utf-8')}:${s}`
 }
+
+/**
+ * The stack key for one job's completion notifications.
+ *
+ * One key per posting, so the drawer collapses a night of queue work into
+ * one line per job instead of one line per finished task. The explicit key
+ * is what makes that stack possible: `notificationGroupKey` deliberately
+ * drops the job (twelve rate-limited jobs are one thing to think about),
+ * and a completion is the opposite case - the job IS the thing that
+ * finished.
+ *
+ * Digits in an explicit key are NOT normalised (that only happens to
+ * derived ones), so job 12 and job 120 cannot collide.
+ */
+export function completionGroupKey(jobId: number): string {
+  return `success|ai|job ${jobId}`
+}
+
+/**
+ * The rollup every completion stack hangs under: one outer line in the
+ * drawer, titled "Job finished" or "Jobs finished", holding the per-job
+ * stacks.
+ *
+ * Stored on each row as `parent_group_key` rather than re-derived by the
+ * renderer, for the same reason as `group_key` itself: membership is
+ * decided once, in the main process, and every reader groups on the stored
+ * value verbatim. The renderer only maps this key to its title.
+ */
+export const COMPLETION_ROLLUP_KEY = 'success|ai|jobs'
+
+/**
+ * Whether a group key is one job's completion stack.
+ *
+ * The trailing space is load-bearing: `success|ai|jobs` (the rollup) must
+ * not read as a completion stack of a job whose id is "s".
+ */
+export function isCompletionGroupKey(key: unknown): boolean {
+  return typeof key === 'string' && key.startsWith('success|ai|job ')
+}

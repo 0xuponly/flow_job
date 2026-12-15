@@ -9,6 +9,7 @@ import { withTargetLock, queueItemTargetKeys } from './targetLock'
 import { tailorDocument, regenerateSection, verifyDocumentContent, nextProviderCapFreeAt, ProviderCapError, ProviderCooldownError, providerAvailability, RateLimitError, type AiCallOptions } from './ai'
 import { PROVIDERS_COOLING_DOWN_MESSAGE } from './cooldownBlock'
 import { reportStalledQueue } from './queueStalls'
+import { completionGroupKey, COMPLETION_ROLLUP_KEY } from './notificationGroup'
 // The one definition of "what is holding this row", shared with the panel's
 // row labels so the banner's count cannot drift from the words under it.
 import { pausedOnCallCap, waitingOnAvailableProvider } from '../src/queueWaiting'
@@ -2643,9 +2644,11 @@ async function recordQueueCompletion(item: AIQueueItem, detail?: string): Promis
       message: jobLine,
       full_message: `${jobLine}: ${label}${detail ? ` (${detail})` : ''}.`,
       // The stack: one group per posting, whatever kind of work finished.
-      // Digits in an explicit key are NOT normalised (that only happens to
-      // derived ones), so job 12 and job 120 cannot collide.
-      group_key: `success|ai|job ${item.jobId}`,
+      group_key: completionGroupKey(item.jobId),
+      // ...and every posting's stack rolls up under one outer line, so a
+      // night of queue work is "Jobs finished" first, one line per job
+      // second, and each completion third.
+      parent_group_key: COMPLETION_ROLLUP_KEY,
       job: {
         job_id: item.jobId,
         job_title: job?.title ?? null,

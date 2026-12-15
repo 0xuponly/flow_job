@@ -166,6 +166,10 @@ export function addNotification(input: {
    *  guard also assumes — the two must agree or a row would be written
    *  with a blank key and then silently rewritten on the next load. */
   group_key?: string
+  /** The layer this row rolls up into, if the centre nests one above
+   *  `group_key`. Opaque to the store, exactly like `group_key`: written
+   *  here, read back verbatim. Empty is treated as absent. */
+  parent_group_key?: string
   job?: NotificationJobContext
 }): { id: number } {
   const store = loadStore()
@@ -198,6 +202,7 @@ export function addNotification(input: {
     dismissed_at: null,
     group_key: groupKey
   }
+  if (input.parent_group_key) row.parent_group_key = clampBytes(input.parent_group_key)
   if (job) row.job = job
   store.notifications.push(row)
   saveStore(store)

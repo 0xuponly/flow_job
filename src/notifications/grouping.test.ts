@@ -9,7 +9,7 @@
  * drawer must not depend on.
  */
 import { describe, it, expect } from 'vitest'
-import { groupCountLabel, groupNotifications } from './grouping'
+import { groupCountLabel, groupNotifications, rollupNotifications } from './grouping'
 import type { NotificationRow } from '../types'
 
 function row(over: Partial<NotificationRow> & { id: number; group_key: string }): NotificationRow {
@@ -142,5 +142,99 @@ describe('the count a group reports', () => {
     expect(groups[0].occurrences).toHaveLength(1)
     // `× 1` would assert a repetition that did not happen.
     expect(groupCountLabel(groups[0].occurrences.length)).toBeNull()
+  })
+})
+
+/**
+ * The layer above the groups: every job's completion stack under one line.
+ *
+ * Membership is the stored `parent_group_key` (written by the main process,
+ * backfilled by the store migration), so these cases are about what the
+ * renderer may fold - and, just as importantly, what it may not.
+ */
+describe('rollupNotifications', () => {
+  const JOB_A = 'success|ai|job 1'
+  const JOB_B = 'success|ai|job 2'
+  const ROLLUP = 'success|ai|jobs'
+
+  function completion(id: number, groupKey: string, createdAt: number): NotificationRow {
+    return row({
+      id,
+      group_key: groupKey,
+      parent_group_key: ROLLUP,
+      type: 'success',
+      source: 'ai',
+      created_at: createdAt,
+    })
+  }
+
+  it('folds every job stack into one line and says Jobs finished', () => {
+    const entries = rollupNotifications(
+      groupNotifications([
+        completion(1, JOB_A, 100),
+        completion(2, JOB_A, 200),
+        completion(3, JOB_B, 300),
+      ])
+    )
+
+    expect(entries).toHaveLength(1)
+    expect(entries[0].kind).toBe('rollup')
+    if (entries[0].kind !== 'rollup') throw new Error('expected a rollup')
+    expect(entries[0].rollup.message).toBe('Jobs finished')
+    expect(entries[0].rollup.groups.map((g) => g.key).sort()).toEqual([JOB_A, JOB_B])
+    // The count is every occurrence inside, which is what the × dismisses.
+    expect(entries[0].rollup.count).toBe(3)
+  })
+
+  it('says Job finished for a single job, however many completions it has', () => {
+    const entries = rollupNotifications(
+      groupNotifications([completion(1, JOB_A, 100), completion(2, JOB_A, 200)])
+    )
+    expect(entries[0].kind).toBe('rollup')
+    if (entries[0].kind !== 'rollup') throw new Error('expected a rollup')
+    expect(entries[0].rollup.message).toBe('Job finished')
+  })
+
+  it('leaves a group with no parent at the top level', () => {
+    const entries = rollupNotifications(
+      groupNotifications([row({ id: 1, group_key: A, created_at: 100 })])
+    )
+    expect(entries).toEqual([
+      { kind: 'group', group: expect.objectContaining({ key: A }) },
+    ])
+  })
+
+  it('does not fold a group whose rows disagree about the parent', () => {
+    // Folding it would hide the row without a parent inside a rollup it
+    // never claimed to belong to.
+    const entries = rollupNotifications(
+      groupNotifications([
+        completion(1, JOB_A, 100),
+        row({ id: 2, group_key: JOB_A, created_at: 200 }),
+      ])
+    )
+    expect(entries.map((e) => e.kind)).toEqual(['group'])
+  })
+
+  it('leaves an unknown parent flat rather than inventing a title', () => {
+    const entries = rollupNotifications(
+      groupNotifications([
+        row({ id: 1, group_key: JOB_A, parent_group_key: 'success|ai|a future layer' }),
+      ])
+    )
+    expect(entries.map((e) => e.kind)).toEqual(['group'])
+  })
+
+  it('orders rollups and groups together by the newest thing inside', () => {
+    const entries = rollupNotifications(
+      groupNotifications([
+        completion(1, JOB_A, 100),
+        row({ id: 2, group_key: B, created_at: 500 }),
+      ])
+    )
+    expect(entries.map((e) => (e.kind === 'rollup' ? e.rollup.key : e.group.key))).toEqual([
+      B,
+      ROLLUP,
+    ])
   })
 })

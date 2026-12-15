@@ -1240,17 +1240,17 @@ describe('5. the five previously-fixed defects are still fixed', () => {
     // `pausedCapRows` sit above every one of these sites. Same cross-check,
     // same answer — no call site added, removed or reclassified.
     expect(rows.filter((r) => r.manual).map((r) => `${r.where}:${r.line}`).sort()).toEqual([
-      'electron/aiQueue.ts:1053',
-      'electron/aiQueue.ts:1055',
+      'electron/aiQueue.ts:1054',
+      'electron/aiQueue.ts:1056',
       'electron/main.ts:679',
       'electron/main.ts:727',
       'electron/main.ts:942',
       'electron/main.ts:988'
     ])
     expect(rows.filter((r) => !r.manual).map((r) => `${r.where}:${r.line}`).sort()).toEqual([
-      'electron/aiQueue.ts:1020',
-      'electron/aiQueue.ts:857',
-      'electron/aiQueue.ts:919',
+      'electron/aiQueue.ts:1021',
+      'electron/aiQueue.ts:858',
+      'electron/aiQueue.ts:920',
       'electron/docsAutoQueue.ts:253',
       'electron/fitAutoScore.ts:191',
       'electron/fitScorer.ts:136',

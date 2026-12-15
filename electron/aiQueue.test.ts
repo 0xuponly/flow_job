@@ -2170,6 +2170,9 @@ describe('completion notifications', () => {
         // job, so its line must not change as different work finishes.
         message: 'Engineer - Acme',
         full_message: 'Engineer - Acme: CV and cover letter generated.',
+        // One stack per job, and every stack rolls up under one line.
+        group_key: 'success|ai|job 7',
+        parent_group_key: 'success|ai|jobs',
         // The job snapshot the centre cites, not a bare id.
         job: expect.objectContaining({ job_id: 7, job_title: 'Engineer' })
       })

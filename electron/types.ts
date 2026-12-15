@@ -892,5 +892,18 @@ export interface NotificationRow {
    * main-process crash, a failed backup).
    */
   group_key: string
+  /**
+   * The group this row rolls up into, when the centre nests one layer
+   * above `group_key` - today, every job's completion stack hangs under
+   * `COMPLETION_ROLLUP_KEY` (electron/notificationGroup.ts), so the drawer
+   * can show one "Jobs finished" line above the per-job ones.
+   *
+   * Optional, and absent means "no parent": most notifications are a
+   * single row and have nothing to roll up with. Written at insert time
+   * like `group_key`, and backfilled onto completion rows written before
+   * the rollup existed by the store migration in database.ts - so a reader
+   * never has to guess a parent from the message text.
+   */
+  parent_group_key?: string
   job?: NotificationJobContext
 }
