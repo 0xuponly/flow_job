@@ -123,7 +123,7 @@ vi.mock('./database', () => ({
 vi.mock('./notifications', () => ({ addNotification: vi.fn(() => ({ id: 1 })) }))
 vi.mock('./notifyStoreChanged', () => ({ notifyStoreChanged: vi.fn() }))
 
-import { AUTO_REGEN_MAX, AUTO_REVIVE_COOLDOWN_MS, AUTO_REVIVE_MAX } from './types'
+import { AUTO_REGEN_MAX, AUTO_REVIVE_COOLDOWN_MS, AUTO_REVIVE_MAX, PASSING_REVIEW_SCORE } from './types'
 import { withAiOperation, setAiOperationConcurrencyForTests } from './ai'
 import { withTargetLock, documentTargetKey } from './targetLock'
 import { processQueue, tickQueue, waitForQueueIdle, enqueue, listQueueInPickOrder, retryQueueItem, removeQueueItem, clearQueue, reclaimInterruptedItems, startQueueProcessor, stopQueueProcessor } from './aiQueue'
@@ -2220,6 +2220,36 @@ describe('completion notifications', () => {
 
     await processQueue()
 
+    expect(mockedNotify).not.toHaveBeenCalled()
+  })
+
+  it('announces a review only when its score passes', async () => {
+    mockedGetDocument.mockReturnValue({ id: 5, job_id: 7, type: 'cv' } as never)
+
+    // Passing: the score is the detail the expanded row carries.
+    mockedGetQueue.mockReturnValue([queueItem({ id: 'v1', type: 'verify', jobId: 7, documentId: 5 })])
+    mockedVerify.mockResolvedValue(
+      { kind: 'review', score: PASSING_REVIEW_SCORE, passed: true, feedback: '', rules: [] } as never
+    )
+    await processQueue()
+    expect(mockedNotify).toHaveBeenCalledTimes(1)
+    expect(mockedNotify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Engineer - Acme',
+        full_message: `Engineer - Acme: Document review finished (score ${PASSING_REVIEW_SCORE}).`
+      })
+    )
+
+    // Failing: the regen loop owns it, and the document's own score is what
+    // the user acts on. At the attempt cap so the case stops there instead
+    // of enqueueing a regeneration.
+    mockedNotify.mockClear()
+    mockedGetQueue.mockReturnValue([queueItem({ id: 'v2', type: 'verify', jobId: 7, documentId: 5 })])
+    mockedVerify.mockResolvedValue(
+      { kind: 'review', score: PASSING_REVIEW_SCORE - 1, passed: false, feedback: 'x', rules: [] } as never
+    )
+    mockedGetRegen.mockReturnValue(AUTO_REGEN_MAX)
+    await processQueue()
     expect(mockedNotify).not.toHaveBeenCalled()
   })
 })

@@ -880,10 +880,10 @@ async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
           }
           const result = await verifyDocumentContent(item.jobId, item.documentId, doc.type, opts)
           removeAIQueueItem(item.id)
-          await recordQueueCompletion(
-            item,
-            result.kind === 'review' ? `score ${result.score}` : 'no review'
-          )
+          // Not announced when it failed: the regen loop below owns that.
+          if (result.kind === 'review' && result.score >= PASSING_REVIEW_SCORE) {
+            await recordQueueCompletion(item, `score ${result.score}`)
+          }
           // P1.7 §2: review < PASSING_REVIEW_SCORE triggers one
           // auto-regeneration of the SAME doc type, bounded by
           // AUTO_REGEN_MAX attempts. A `skip` result (deleted document,
