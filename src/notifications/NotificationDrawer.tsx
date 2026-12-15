@@ -596,7 +596,9 @@ export default function NotificationDrawer() {
           position: 'fixed',
           top: 0,
           right: 0,
-          width: 400,
+          // Wider than the original 400: the centre holds two nested layers
+          // of grouping plus the queue panel, and 400px wrapped every line.
+          width: 600,
           height: '100vh',
           background: 'var(--bg)',
           borderLeft: '1px solid var(--border)',
