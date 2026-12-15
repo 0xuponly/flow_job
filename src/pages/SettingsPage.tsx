@@ -375,7 +375,19 @@ export default function SettingsPage() {
       // dirty flag stays set, so pressing Save persists the old value and looks
       // like it worked. The response stays authoritative for the one key it
       // just wrote.
-      setSettings((prev) => (prev ? { ...prev, [key]: updated[key] } : updated))
+      //
+      // ...and only when it actually carries that key. A response that omits
+      // it says nothing about it, and `{ ...prev, [key]: undefined }` would
+      // throw away the optimistic value: the switches render
+      // `settings[key] !== false`, so `undefined` reads as ON for a feature
+      // the store has OFF. `db.updateSettings` returns the whole normalised
+      // object today, but a merge must not depend on the other side never
+      // being partial. See review2.autoQueueMerge.test.tsx.
+      setSettings((prev) => {
+        if (!prev) return updated
+        if (updated[key] === undefined) return prev
+        return { ...prev, [key]: updated[key] }
+      })
       return true
     } catch (err) {
       reportFailure({

@@ -281,29 +281,25 @@ describe('overlapping toggles', () => {
 // ---------------------------------------------------------------------------
 // 3. The response MISSING the tapped key.
 //
-// This is the one the merge makes WORSE than the whole-object set, and
-// it is the finding this file exists for.
+// This was the one the first version of the merge got WORSE than the
+// whole-object set, and it is the finding this file was written for:
 //
 //   { ...prev, [key]: updated[key] }
 //
-// If `updated` has no such key, `updated[key]` is `undefined`, so the
-// merged state carries `auto_queue_cv: undefined`. The render is
+// If `updated` had no such key, `updated[key]` was `undefined`, so the
+// merged state carried `auto_queue_cv: undefined`. The render is
 // `checked={settings[row.key] !== false}`, and `undefined !== false` is
-// TRUE — so the switch renders ON. The store still holds whatever it
-// holds; the tab is simply now showing the wrong thing for a control the
-// user just touched, and the wrong thing is "on".
+// TRUE — so the switch rendered ON. The store still held whatever it
+// held; the tab simply showed the wrong thing for a control the user
+// just touched, and the wrong thing was "on".
 //
-// The whole-object set did not have this hole: if the response was
-// missing the key, `updated.auto_queue_cv` was equally undefined and the
-// render was equally wrong, but `settings` had been replaced wholesale so
-// at least no other key was half-merged. The honest statement is that
-// BOTH spellings mis-render a response missing the tapped key; the merge
-// additionally drops the optimistic value that would otherwise have been
-// right.
+// The merge now treats an absent key as "no news": it keeps `prev`. The
+// first two cases below were `it.fails` while the hole was open, and are
+// plain cases now that it is fixed.
 // ---------------------------------------------------------------------------
 
 describe('a response MISSING the tapped key', () => {
-  it.fails('does NOT write undefined over the tapped key', async () => {
+  it('does NOT write undefined over the tapped key', async () => {
     await openAutoQueue()
     // The store genuinely turned it off; the response just does not carry
     // it. `db.updateSettings` always returns the whole normalised
@@ -324,7 +320,7 @@ describe('a response MISSING the tapped key', () => {
     expect(sw('auto_queue_cv').checked, 'a switch the user turned off must not render back on').toBe(false)
   })
 
-  it.fails('does NOT write undefined when the response is an empty object', async () => {
+  it('does NOT write undefined when the response is an empty object', async () => {
     await openAutoQueue()
     vi.mocked(api.updateSettings).mockResolvedValueOnce({} as never)
     fireEvent.click(sw('auto_queue_cv'))
@@ -336,8 +332,8 @@ describe('a response MISSING the tapped key', () => {
   it('and the other four switches are untouched by that response', async () => {
     // The response missing the tapped key must not cascade into the
     // others. Read all five before and after; only the tapped one may
-    // move. (It does move — wrongly, back to `true` — which is the bug
-    // the first two cases pin; this case scopes it.)
+    // move. (It now stays where the optimistic write put it; the first
+    // two cases pin that, this case scopes it to one switch.)
     await openAutoQueue()
     const before = ROWS.map((k) => sw(k).checked)
     vi.mocked(api.updateSettings).mockResolvedValueOnce((() => {
