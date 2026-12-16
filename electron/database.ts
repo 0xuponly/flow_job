@@ -3342,6 +3342,45 @@ export function migrateLinkedInCompanyLocationV1(): { updated: number } {
 }
 
 /**
+ * One-shot: clear the fabricated 0.31 Fit score from legacy rows.
+ *
+ * `createJob` used to stamp score=0.31 whenever the caller omitted the
+ * field, so any job that was never actually scored still displays "31%"
+ * as if it had been. The default is null now (33405aa), but rows already
+ * on disk keep the number - and the number is indistinguishable from a
+ * real verdict in the UI.
+ *
+ * `fit_source === 'llm'` is the only marker of a real LLM verdict, so a
+ * 0.31 row without it is the placeholder (or a heuristic fallback that
+ * kept it). The fit bookkeeping is cleared with the score, including
+ * `fit_score_version`, so `needsFitScore` re-seeds the job instead of
+ * treating it as scored against the current CV. `fit_last_error` is
+ * left alone: it explains a failure, it is not a verdict.
+ *
+ * Gated and idempotent, like the other one-shots in this file.
+ */
+export function migrateFabricatedScoresV1(): { cleared: number } {
+  const s = loadStore()
+  if (s.settings.fabricated_scores_migrated_v1 === '1') return { cleared: 0 }
+  let cleared = 0
+  for (const j of s.jobs) {
+    if (j.score !== 0.31) continue
+    if (j.fit_source === 'llm') continue
+    j.score = null
+    j.match_grade = null
+    j.fit_rationale = null
+    j.fit_breakdown = null
+    j.fit_score_version = null
+    j.fit_source = null
+    j.updated_at = now()
+    cleared++
+  }
+  s.settings.fabricated_scores_migrated_v1 = '1'
+  persistStore()
+  return { cleared }
+}
+
+/**
  * One-shot: rename completion notifications written before they were
  * named by the posting.
  *

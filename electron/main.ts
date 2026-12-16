@@ -1815,6 +1815,18 @@ function runDeferredStoreWork(): void {
     log.startup.error('LinkedIn company/location migration failed:', err)
   }
 
+  // One-shot: clear the fabricated 0.31 Fit score from rows written before
+  // createJob stopped stamping it. The Fit column must be empty, not 31%,
+  // until a real score is calculated. Idempotent, flag-gated.
+  try {
+    const scoreMig = db.migrateFabricatedScoresV1()
+    if (scoreMig.cleared > 0) {
+      log.startup.info(`Cleared the fabricated Fit score from ${scoreMig.cleared} job(s).`)
+    }
+  } catch (err) {
+    log.startup.error('Fabricated Fit score migration failed:', err)
+  }
+
   // One-shot: annualize legacy salary strings ("$43/hour" → "$86,000",
   // "CAD Monthly" → annual equivalent, etc.) on first load with a
   // populated store. Idempotent — gated by a flag. New jobs added

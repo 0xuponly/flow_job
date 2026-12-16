@@ -29,7 +29,7 @@ vi.mock('electron', () => ({
 // Load the database AFTER the electron override above is in place.
 import { existsSync, unlinkSync, mkdirSync, readFileSync } from 'fs'
 import { join } from 'path'
-import { createJob, updateJob, getJob, listJobs, reloadStore, flushStore, getSettings, updateSettings, resetSettings, addAIQueueItem, updateAIQueueItem, getAIQueue, clearAIQueue, dedupeAIQueueItems, createDocument, deleteDocument, listJobDocuments, bumpDocumentAutoRegenAttempts, getDocumentAutoRegenAttempts, recomputeJobStatusFromDocs, migrateLinkedInCompanyLocationV1 } from './database'
+import { createJob, updateJob, getJob, listJobs, reloadStore, flushStore, getSettings, updateSettings, resetSettings, addAIQueueItem, updateAIQueueItem, getAIQueue, clearAIQueue, dedupeAIQueueItems, createDocument, deleteDocument, listJobDocuments, bumpDocumentAutoRegenAttempts, getDocumentAutoRegenAttempts, recomputeJobStatusFromDocs, migrateLinkedInCompanyLocationV1, migrateFabricatedScoresV1 } from './database'
 import { DEFAULT_SCAN_MIN_MATCH } from './jobSearch'
 import { DEFAULT_EFFORT_DEFAULTS } from '../src/reasoningEffort'
 import type { CreateJobInput } from './types'
@@ -647,3 +647,54 @@ describe('migrateLinkedInCompanyLocationV1', () => {
   })
 })
 
+describe('migrateFabricatedScoresV1', () => {
+  it('clears the legacy 0.31 placeholder and its fit bookkeeping', () => {
+    const { job } = createJob({
+      ...baseInput,
+      score: 0.31,
+      fit_rationale: 'Heuristic score based on keyword overlap.',
+      fit_breakdown: { matched_skills: [], missing_skills: [], experience_years_match: null },
+      fit_score_version: 0,
+      fit_source: 'heuristic',
+      fit_last_error: 'All models rate limited (429)'
+    })
+    expect(job.score).toBe(0.31)
+    expect(job.match_grade).toBe('D')
+
+    expect(migrateFabricatedScoresV1()).toEqual({ cleared: 1 })
+
+    const fixed = getJob(job.id)!
+    expect(fixed.score).toBeNull()
+    expect(fixed.match_grade).toBeNull()
+    expect(fixed.fit_rationale).toBeNull()
+    expect(fixed.fit_breakdown).toBeNull()
+    // Cleared so the backlog re-seeds the job instead of treating it as
+    // scored against the current CV.
+    expect(fixed.fit_score_version).toBeNull()
+    expect(fixed.fit_source).toBeNull()
+    // A failure note is not a verdict - kept so the user still knows why.
+    expect(fixed.fit_last_error).toBe('All models rate limited (429)')
+
+    // Gated: a second run is a no-op.
+    expect(migrateFabricatedScoresV1()).toEqual({ cleared: 0 })
+  })
+
+  it('keeps a real LLM verdict that happens to be 0.31, and any other score', () => {
+    const llm = createJob({
+      ...baseInput,
+      score: 0.31,
+      fit_source: 'llm',
+      fit_score_version: 2
+    }).job
+    const other = createJob({
+      ...baseInput,
+      title: 'Other Role',
+      url: 'https://example.com/job/2',
+      score: 0.74
+    }).job
+
+    expect(migrateFabricatedScoresV1()).toEqual({ cleared: 0 })
+    expect(getJob(llm.id)!.score).toBe(0.31)
+    expect(getJob(other.id)!.score).toBe(0.74)
+  })
+})
