@@ -1802,6 +1802,19 @@ function runDeferredStoreWork(): void {
     log.startup.error('Completion notification name migration failed:', err)
   }
 
+  // One-shot: split the location back out of LinkedIn company names
+  // imported before the og:title parser knew the page packs both into
+  // one string ("Company — City, Region, Country"). Idempotent,
+  // flag-gated.
+  try {
+    const linkedInMig = db.migrateLinkedInCompanyLocationV1()
+    if (linkedInMig.updated > 0) {
+      log.startup.info(`Split the location out of ${linkedInMig.updated} LinkedIn company name(s).`)
+    }
+  } catch (err) {
+    log.startup.error('LinkedIn company/location migration failed:', err)
+  }
+
   // One-shot: annualize legacy salary strings ("$43/hour" → "$86,000",
   // "CAD Monthly" → annual equivalent, etc.) on first load with a
   // populated store. Idempotent — gated by a flag. New jobs added

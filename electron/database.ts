@@ -3302,6 +3302,46 @@ async function runRelink(
 }
 
 /**
+ * One-shot: split LinkedIn's old "Company — Location" company strings.
+ *
+ * Public LinkedIn job pages pack the location into the same og:title
+ * as the company ("Title at Company — City, Region, Country | LinkedIn
+ * Jobs"). Before the parser knew that, an import stored the whole tail
+ * as the company and left location empty. Rows already on disk are
+ * durable by design and do not rewrite themselves, so this repairs them
+ * once.
+ *
+ * Scoped to LinkedIn rows with an empty location, which is the bug's
+ * signature: the em dash alone is not proof (a company name can contain
+ * one), while a row that already has a location was not written by that
+ * parser. The company half is kept as stored (it was normalized on
+ * insert) and the location goes through the same writer as a fresh
+ * import. Gated and idempotent, like the other one-shots in this file.
+ */
+export function migrateLinkedInCompanyLocationV1(): { updated: number } {
+  const s = loadStore()
+  if (s.settings.linkedin_company_location_migrated_v1 === '1') {
+    return { updated: 0 }
+  }
+  let updated = 0
+  for (const j of s.jobs) {
+    if (!j.url || !/linkedin\.com/i.test(j.url)) continue
+    if (j.location && j.location.trim() !== '') continue
+    const match = j.company.match(/^(.+?)\s+[—–]\s+(.+)$/)
+    if (!match) continue
+    // The stored company half was already normalized on insert; only
+    // the location is new data and goes through the usual writer.
+    j.company = match[1].trim()
+    j.location = normalizeLocation(match[2].trim()) ?? match[2].trim()
+    j.updated_at = now()
+    updated++
+  }
+  s.settings.linkedin_company_location_migrated_v1 = '1'
+  persistStore()
+  return { updated }
+}
+
+/**
  * One-shot: rename completion notifications written before they were
  * named by the posting.
  *

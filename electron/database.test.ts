@@ -29,7 +29,7 @@ vi.mock('electron', () => ({
 // Load the database AFTER the electron override above is in place.
 import { existsSync, unlinkSync, mkdirSync, readFileSync } from 'fs'
 import { join } from 'path'
-import { createJob, updateJob, getJob, listJobs, reloadStore, flushStore, getSettings, updateSettings, resetSettings, addAIQueueItem, updateAIQueueItem, getAIQueue, clearAIQueue, dedupeAIQueueItems, createDocument, deleteDocument, listJobDocuments, bumpDocumentAutoRegenAttempts, getDocumentAutoRegenAttempts, recomputeJobStatusFromDocs } from './database'
+import { createJob, updateJob, getJob, listJobs, reloadStore, flushStore, getSettings, updateSettings, resetSettings, addAIQueueItem, updateAIQueueItem, getAIQueue, clearAIQueue, dedupeAIQueueItems, createDocument, deleteDocument, listJobDocuments, bumpDocumentAutoRegenAttempts, getDocumentAutoRegenAttempts, recomputeJobStatusFromDocs, migrateLinkedInCompanyLocationV1 } from './database'
 import { DEFAULT_SCAN_MIN_MATCH } from './jobSearch'
 import { DEFAULT_EFFORT_DEFAULTS } from '../src/reasoningEffort'
 import type { CreateJobInput } from './types'
@@ -599,3 +599,51 @@ describe('reasoning effort defaults (Settings > Effort)', () => {
     expect(getSettings().reasoning_effort_defaults).toEqual({ verify: 'medium' })
   })
 })
+
+describe('migrateLinkedInCompanyLocationV1', () => {
+  it('splits the location out of a LinkedIn company imported before the og:title fix', () => {
+    const { job } = createJob({
+      ...baseInput,
+      company: 'BMO Capital Markets — Toronto, Ontario, Canada',
+      location: '',
+      url: 'https://ca.linkedin.com/jobs/view/1'
+    })
+    // The old import stored the whole tail as the company, no location.
+    expect(job.company).toContain('Toronto')
+    expect(job.location).toBeNull()
+
+    expect(migrateLinkedInCompanyLocationV1()).toEqual({ updated: 1 })
+
+    const fixed = getJob(job.id)!
+    // The persistence boundary already normalized the company on insert
+    // (BMO is not in the curated acronym set), so the split keeps it.
+    expect(fixed.company).toBe('Bmo Capital Markets')
+    // Same writer as a fresh import: 3-part input, known region + country.
+    expect(fixed.location).toBe('Toronto, ON, CA')
+
+    // Gated: a second run is a no-op.
+    expect(migrateLinkedInCompanyLocationV1()).toEqual({ updated: 0 })
+  })
+
+  it('leaves non-LinkedIn rows and rows that already have a location alone', () => {
+    const other = createJob({
+      ...baseInput,
+      company: 'Acme — Toronto, Ontario, Canada',
+      location: '',
+      url: 'https://example.com/job/1'
+    }).job
+    const located = createJob({
+      ...baseInput,
+      company: 'Acme — Toronto, Ontario, Canada',
+      location: 'Toronto, ON',
+      url: 'https://www.linkedin.com/jobs/view/2'
+    }).job
+    const otherCompany = other.company
+    const locatedCompany = located.company
+
+    expect(migrateLinkedInCompanyLocationV1()).toEqual({ updated: 0 })
+    expect(getJob(other.id)!.company).toBe(otherCompany)
+    expect(getJob(located.id)!.company).toBe(locatedCompany)
+  })
+})
+
