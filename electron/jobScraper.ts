@@ -1121,9 +1121,13 @@ function applyLinkedIn(result: ScrapedJob, html: string): void {
   const ogTitle = extractMeta(html, 'og:title')
   if (ogTitle) {
     const parsed = parseLinkedInOgTitle(ogTitle)
-    if (parsed.title) result.title = parsed.title
-    if (parsed.company) result.company = parsed.company
-    if (parsed.location) result.location = parsed.location
+    // og:title is a display label, not structured data - it packs the
+    // location into the company name on some templates and is less
+    // precise than the JSON above. Fill gaps only; never replace a
+    // field that was already read.
+    if (parsed.title && !result.title) result.title = parsed.title
+    if (parsed.company && !result.company) result.company = parsed.company
+    if (parsed.location && !result.location) result.location = parsed.location
   }
 }
 
@@ -1132,9 +1136,17 @@ function parseLinkedInOgTitle(ogTitle: string): { title?: string; company?: stri
   if (hiring) {
     return { company: hiring[1].trim(), title: hiring[2].trim(), location: hiring[3].trim() }
   }
-  const atMatch = ogTitle.match(/^(.+?)\s+at\s+(.+?)(?:\s*\||$)/i)
+  // Public job pages pack the location into the same string:
+  //   "Title at Company — Location | LinkedIn Jobs"
+  // The em dash is LinkedIn's separator; a plain hyphen is not, because
+  // company names legitimately contain those.
+  const atMatch = ogTitle.match(/^(.+?)\s+at\s+(.+?)(?:\s+[—–]\s+(.+?))?(?:\s*\||$)/i)
   if (atMatch) {
-    return { title: atMatch[1].trim(), company: atMatch[2].trim() }
+    return {
+      title: atMatch[1].trim(),
+      company: atMatch[2].trim(),
+      location: atMatch[3]?.trim()
+    }
   }
   return {}
 }

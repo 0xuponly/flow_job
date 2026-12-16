@@ -142,6 +142,38 @@ describe('LinkedIn scraper stub-description handling', () => {
   })
 })
 
+// Shape of a public LinkedIn job-view page: og:title packs the title,
+// company AND location into one string -
+//   "Title at Company — Location | LinkedIn Jobs"
+// - while the embedded JSON carries only the company. DOM dumped
+// 2026-12-15 for a BMO Capital Markets posting.
+const LINKEDIN_AT_TITLE_HTML = `<!doctype html>
+<html>
+<head>
+  <meta property="og:title" content="Analyst, Global Markets Corporate Banking at BMO Capital Markets — Toronto, Ontario, Canada | LinkedIn Jobs">
+  <meta property="og:site_name" content="LinkedIn">
+  <meta property="og:description" content="Posted 2 days ago. Apply for the Analyst, Global Markets Corporate Banking role at BMO Capital Markets in Toronto, Ontario, Canada. Full-time, hybrid, competitive salary and benefits.">
+</head>
+<body>
+  <script>{"companyName":"BMO Capital Markets"}</script>
+</body>
+</html>`
+
+describe('LinkedIn og:title parsing', () => {
+  it('splits company and location out of "Title at Company — Location"', async () => {
+    const originalFetch = global.fetch
+    global.fetch = vi.fn(async () => new Response(LINKEDIN_AT_TITLE_HTML, { status: 200 })) as unknown as typeof fetch
+    try {
+      const result = await scrapeJobFromUrl('https://ca.linkedin.com/jobs/view/4469245384')
+      expect(result.title).toBe('Analyst, Global Markets Corporate Banking')
+      expect(result.company).toBe('BMO Capital Markets')
+      expect(result.location).toBe('Toronto, Ontario, Canada')
+    } finally {
+      global.fetch = originalFetch
+    }
+  })
+})
+
 describe('isLinkedInStubDescription', () => {
   // The user-reported stub on 2026-07-22 for job 4398322407. This is
   // the canonical "yes" case — short, with the LinkedIn paywall
