@@ -9,6 +9,7 @@ import { COUNTRY_TO_CURRENCY, LONG_NAME_TO_COUNTRY } from '../currency'
 import { condenseLocation, REMOTE_TOKEN_RE } from '../locations'
 import type { CreateJobInput, Job } from '../types'
 import { formatJobDate, decodeEntities } from '../utils'
+import { importEachUrl, parseJobUrls } from '../jobUrls'
 import { errorText } from '../aiErrorSummary'
 import { jobContext, reportFailure } from '../notifications/record'
 
@@ -746,6 +747,9 @@ export default function JobsPage() {
   const [linkUrl, setLinkUrl] = useState('')
   const [linkError, setLinkError] = useState('')
   const [importing, setImporting] = useState(false)
+  // Progress while a batch is importing, so "Fetching..." can say which
+  // URL of how many is in flight. Null when nothing is running.
+  const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null)
   const [form, setForm] = useState<CreateJobInput>(EMPTY_FORM)
   const [selectedJob, setSelectedJob] = useState<Job | null>(null)
   const [saving, setSaving] = useState(false)
@@ -1301,52 +1305,84 @@ export default function JobsPage() {
   useEffect(() => api.onJobImported(() => loadJobsRef.current()), [])
 
   async function handleImportFromLink() {
-    if (!linkUrl.trim()) {
+    const urls = parseJobUrls(linkUrl)
+    if (urls.length === 0) {
       setLinkError('Paste a job posting URL.')
       return
     }
     setImporting(true)
     setLinkError('')
+    setImportProgress({ done: 0, total: urls.length })
     // Track whether the user cancelled (or closed) the modal while the
-    // import was in flight. If the main process eventually returns a job
-    // even though we asked to cancel, we drop it instead of surfacing it
-    // in the list — the user explicitly said they didn't want to wait.
+    // imports were in flight. If the main process eventually returns a
+    // job even though we asked to cancel, we drop it instead of
+    // surfacing it in the list — the user explicitly said they didn't
+    // want to wait.
     const cancelled = { current: false }
     const onCancel = () => { cancelled.current = true }
     window.addEventListener('app:import-cancelled', onCancel)
+    const added: Job[] = []
     try {
-      const { job: rawJob, wasBlacklisted } = await api.importJobFromUrl(linkUrl)
-      if (cancelled.current) {
-        // The user cancelled mid-import. Roll back the just-created
-        // job so the table stays in sync.
-        await api.deleteJobs([rawJob.id])
-        return
-      }
-      const job = cleanJob(rawJob)
-      if (wasBlacklisted) {
-        const ok = confirm(
-          'This job was previously deleted. Are you sure you can to add it again?'
-        )
-        if (!ok) {
-          await api.deleteJobs([job.id])
-          return
+      // Sequential: main keeps one import in flight, so the shared abort
+      // controller belongs to whichever URL is current. One bad link does
+      // not discard the rest of the paste - its error is collected and
+      // the remaining URLs still run.
+      const results = await importEachUrl(
+        urls,
+        async (url) => {
+          const { job: rawJob, wasBlacklisted } = await api.importJobFromUrl(url)
+          if (cancelled.current) {
+            // The user cancelled mid-import. Roll back the just-created
+            // job so the table stays in sync.
+            await api.deleteJobs([rawJob.id])
+            return null
+          }
+          const job = cleanJob(rawJob)
+          if (wasBlacklisted) {
+            const ok = confirm(
+              'This job was previously deleted. Are you sure you can to add it again?'
+            )
+            if (!ok) {
+              await api.deleteJobs([job.id])
+              return null
+            }
+          }
+          return job
+        },
+        {
+          shouldStop: () => cancelled.current,
+          onSettled: (result) => {
+            setImportProgress((prev) => (prev ? { ...prev, done: prev.done + 1 } : prev))
+            if (result.value) {
+              added.push(result.value)
+              setJobs((prev) => dedupeJobs([result.value!, ...prev]))
+            }
+          }
         }
-      }
-      setJobs((prev) => dedupeJobs([job, ...prev]))
-      setShowAddLink(false)
-      setLinkUrl('')
-      setSelectedJob(job)
-    } catch (err) {
-      if (cancelled.current) return
-      if (err instanceof Error && /aborted/i.test(err.message)) {
+      )
+
+      if (cancelled.current) {
         setShowAddLink(false)
         setLinkUrl('')
         return
       }
-      setLinkError(err instanceof Error ? err.message : 'Failed to import job.')
+
+      const failed = results.filter((r) => r.error)
+      if (failed.length === 0) {
+        setShowAddLink(false)
+        setLinkUrl('')
+        // One import keeps the old behavior of opening the new job; a
+        // batch leaves the list to show what arrived.
+        if (added.length === 1) setSelectedJob(added[0])
+        return
+      }
+      // Keep only what did not import, so a retry is one click away.
+      setLinkUrl(failed.map((f) => f.url).join(' '))
+      setLinkError(failed.map((f) => `${f.url}: ${f.error}`).join('\n'))
     } finally {
       window.removeEventListener('app:import-cancelled', onCancel)
       setImporting(false)
+      setImportProgress(null)
     }
   }
 
@@ -1737,16 +1773,21 @@ export default function JobsPage() {
             disabled={importing}
             autoFocus
           />
+          <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 6 }}>
+            Paste one link, or several separated by spaces.
+          </p>
         </div>
 
         {importing && (
           <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 8 }}>
-            Fetching job details...
+            {importProgress && importProgress.total > 1
+              ? `Fetching job ${Math.min(importProgress.done + 1, importProgress.total)} of ${importProgress.total}...`
+              : 'Fetching job details...'}
           </p>
         )}
 
         {linkError && (
-          <div className="alert alert-warning" style={{ marginTop: 12 }}>
+          <div className="alert alert-warning" style={{ marginTop: 12, whiteSpace: 'pre-line' }}>
             {linkError}
           </div>
         )}

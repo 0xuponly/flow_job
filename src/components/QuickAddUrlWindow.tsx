@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
+import { importEachUrl, parseJobUrls } from '../jobUrls'
 
 interface Props {
   onSubmit: (url: string) => Promise<{ company: string; title: string }>
 }
 
-type Status = { type: 'idle' } | { type: 'importing' } | { type: 'success'; message: string } | { type: 'error'; message: string }
+type Status =
+  | { type: 'idle' }
+  | { type: 'importing'; message: string }
+  | { type: 'success'; message: string }
+  | { type: 'error'; message: string }
 
 export default function QuickAddUrlWindow({ onSubmit }: Props) {
   const [url, setUrl] = useState('')
@@ -18,17 +23,36 @@ export default function QuickAddUrlWindow({ onSubmit }: Props) {
   }, [])
 
   async function handleSubmit() {
-    const trimmed = url.trim()
-    if (!trimmed) return
-    setStatus({ type: 'importing' })
-    try {
-      const { company, title } = await onSubmit(trimmed)
-      setStatus({ type: 'success', message: `Added ${company} — ${title}` })
+    const urls = parseJobUrls(url)
+    if (urls.length === 0) return
+    setStatus({ type: 'importing', message: 'Importing…' })
+    let done = 0
+    const results = await importEachUrl(urls, (u) => onSubmit(u), {
+      onSettled: () => {
+        done += 1
+        if (done < urls.length) setStatus({ type: 'importing', message: `Importing… (${done}/${urls.length})` })
+      }
+    })
+
+    const added = results.filter((r) => r.value)
+    const failed = results.filter((r) => r.error)
+    if (failed.length === 0) {
+      setStatus({
+        type: 'success',
+        message:
+          added.length === 1
+            ? `Added ${added[0].value!.company} — ${added[0].value!.title}`
+            : `Added ${added.length} jobs`
+      })
       setUrl('')
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Import failed'
-      setStatus({ type: 'error', message })
+      return
     }
+    setStatus({
+      type: 'error',
+      message: `${failed.length} of ${results.length} failed: ${failed[0].error}`
+    })
+    // Keep only what did not import, so retrying is one Enter away.
+    setUrl(failed.map((f) => f.url).join(' '))
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
@@ -45,9 +69,7 @@ export default function QuickAddUrlWindow({ onSubmit }: Props) {
   }
 
   function statusTextFor(s: Status): string {
-    if (s.type === 'idle') return ''
-    if (s.type === 'importing') return 'Importing…'
-    return s.message
+    return s.type === 'idle' ? '' : s.message
   }
 
   return (
@@ -56,7 +78,7 @@ export default function QuickAddUrlWindow({ onSubmit }: Props) {
         ref={inputRef}
         type="url"
         className="quickadd-input"
-        placeholder="Paste a job URL…"
+        placeholder="Paste job URLs (space-separated)…"
         value={url}
         onChange={(e) => setUrl(e.target.value)}
         onKeyDown={handleKeyDown}
