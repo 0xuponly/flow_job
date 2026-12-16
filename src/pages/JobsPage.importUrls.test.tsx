@@ -40,6 +40,7 @@ vi.mock('../api', () => {
       searchJobs: vi.fn(async () => []),
       backfillJobDates: vi.fn(async () => 0),
       getSettings: vi.fn(async () => ({ base_cv: '' })),
+      listDocuments: vi.fn(async () => []),
       onJobScoreUpdated: noopSubscribe,
       onJobImported: noopSubscribe,
       dedupeJobs: vi.fn(async () => ({ removedIds: [] })),

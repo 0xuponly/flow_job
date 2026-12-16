@@ -790,6 +790,11 @@ export default function JobsPage() {
   // Cleared when the job's `tailor_generated_at` lands in the next
   // loadJobs sync.
   const [tailoringIds, setTailoringIds] = useState<Set<number>>(new Set())
+  // Jobs that already have BOTH a CV and a cover letter. Quick Apply is a
+  // request to generate that pair, so it is greyed out where the pair
+  // already exists. Read once per load from the document store (one IPC
+  // call for every job) rather than per row.
+  const [jobsWithAllDocs, setJobsWithAllDocs] = useState<Set<number>>(new Set())
   const [settings, setSettings] = useState<{ base_cv?: string } | null>(null)
   const linkInputRef = useRef<HTMLInputElement>(null)
 
@@ -1077,6 +1082,29 @@ export default function JobsPage() {
     const cleanedForDedup = data.map(cleanJob)
     const dedupedForDisplay = dedupeJobs(cleanedForDedup)
     setJobs(dedupedForDisplay)
+    // Which jobs already have both documents, for Quick Apply's disabled
+    // state. A read failure leaves the set empty: the button stays
+    // enabled, and the queue's own duplicate checks are the backstop -
+    // never block the action on a decoration.
+    try {
+      const docs = await api.listDocuments()
+      const typesByJob = new Map<number, Set<string>>()
+      for (const d of docs) {
+        if (d.job_id == null) continue
+        const types = typesByJob.get(d.job_id) ?? new Set<string>()
+        types.add(d.type)
+        typesByJob.set(d.job_id, types)
+      }
+      setJobsWithAllDocs(
+        new Set(
+          [...typesByJob]
+            .filter(([, types]) => types.has('cv') && types.has('cover_letter'))
+            .map(([id]) => id)
+        )
+      )
+    } catch {
+      setJobsWithAllDocs(new Set())
+    }
     // Quick Apply (Task 3): clear the per-job optimistic "tailoring..."
     // flag when the next sync shows the job's tailor_generated_at has
     // changed. The store is the source of truth for when the queued
@@ -1670,24 +1698,28 @@ export default function JobsPage() {
                     {/* Quick Apply (Task 3). Per-row enqueue; the queue
                         runs the CV+CL generation in the background and
                         flips the job to `ready` when both docs land.
-                        Disabled when no base_cv is configured, or when
-                        the job is already at `ready` / `applied` (no
-                        work to do). `tailoringIds` is the per-job
+                        Disabled when no base_cv is configured, when the
+                        job already has both documents, or when it is
+                        already at `ready` / `applied` (no work to do).
+                        `tailoringIds` is the per-job
                         optimistic flag — a spinner-style indicator
                         shown while the queue is still processing. */}
                     <Tooltip
                       label={tailoringIds.has(job.id)
                         ? 'Tailoring…'
-                        : (job.status === 'ready' || job.status === 'applied')
-                          ? `Already ${job.status}`
-                          : !settings?.base_cv
-                            ? 'Add a base CV in Settings first'
-                            : 'Quick Apply (tailor CV + cover letter)'}
+                        : jobsWithAllDocs.has(job.id)
+                          ? 'CV and cover letter already generated'
+                          : (job.status === 'ready' || job.status === 'applied')
+                            ? `Already ${job.status}`
+                            : !settings?.base_cv
+                              ? 'Add a base CV in Settings first'
+                              : 'Quick Apply (tailor CV + cover letter)'}
                     >
                       <button
                         className="icon-btn"
                         aria-label="Quick Apply"
                         disabled={tailoringIds.has(job.id)
+                          || jobsWithAllDocs.has(job.id)
                           || job.status === 'ready'
                           || job.status === 'applied'
                           || !settings?.base_cv}
