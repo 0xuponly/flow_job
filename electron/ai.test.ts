@@ -119,6 +119,9 @@ describe('extractJobKeywordsV3 (orchestrator)', () => {
     expect(result.refinedByLlm).toBe(false)
     expect(result.unknownPhrases).toEqual([])
     expect(result.keywords.map((k) => k.phrase)).toContain('python')
+    // The fallback must not drop the ATS profile the rule pipeline built.
+    expect(result.ats).toBeDefined()
+    expect(result.ats!.keywords.map((k) => k.phrase)).toContain('python')
   })
 
   it('returns rule-only result when LLM returns empty keywords array', async () => {
@@ -151,6 +154,21 @@ describe('extractJobKeywordsV3 (orchestrator)', () => {
     expect(entry).toBeDefined()
     expect(entry!.weight).toBeCloseTo(0.8, 5)
     expect(result.unknownPhrases).toContain('obscureframework')
+  })
+
+  it('returns the ATS profile alongside the merged keywords', async () => {
+    vi.spyOn(database, 'listApiModels').mockReturnValue([
+      { id: 1, name: 'mock', enabled: true } as any
+    ])
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      choices: [{ message: { content: JSON.stringify({
+        keywords: [{ phrase: 'python', weight: 0.9, category: 'hard', source: 'required' }]
+      }) } }]
+    }), { status: 200 })))
+    const jd = 'Senior Engineer\n\nRequirements\n- Python'
+    const result = await extractJobKeywordsV3(jd, undefined)
+    expect(result.ats).toBeDefined()
+    expect(result.ats!.keywords.map((k) => k.phrase)).toContain('python')
   })
 })
 
@@ -1271,8 +1289,22 @@ describe('P1.4 tailorDocument rejects deliberation-style CV output', () => {
       { id: 'reasoning', name: 'reasoning', enabled: true, base_url: 'https://example.invalid', model: 'r1', api_key: 'k' } as any,
       { id: 'good',      name: 'good',      enabled: true, base_url: 'https://example.invalid', model: 'g1', api_key: 'k' } as any
     ])
+    // Document-generation system prompts, captured once per model attempt.
+    const generationPrompts: string[] = []
     const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
       const body = JSON.parse(init.body as string)
+      const system = body.messages?.[0]?.content ?? ''
+      // tailorDocument derives keywords before generating. Answer the
+      // extraction call with a credential so the ATS prompt caveat is
+      // observable in the generation prompt below.
+      if (system.includes('You extract keywords from a job description')) {
+        return new Response(JSON.stringify({
+          choices: [{ message: { content: JSON.stringify({
+            keywords: [{ phrase: 'cpa', weight: 0.9, category: 'hard', source: 'required' }]
+          }) } }]
+        }), { status: 200 })
+      }
+      generationPrompts.push(system)
       if (body.model === 'r1') {
         return new Response(JSON.stringify({
           choices: [{ message: { content: 'We need to tailor the CV.\nWe must follow the template.' } }]
@@ -1311,6 +1343,11 @@ describe('P1.4 tailorDocument rejects deliberation-style CV output', () => {
     const persistedContent = vi.mocked(database.createDocument).mock.calls[0]?.[2] ?? ''
     expect(persistedContent).toContain('Jane Doe')
     expect(persistedContent).not.toContain('We need to tailor')
+    // CPA is flagged credential by the ATS profile, so the generation
+    // prompt must carry the base-CV-only caveat instead of a bare keyword.
+    expect(generationPrompts.at(-1)).toContain('CPA (credential - only if present in the Base CV)')
+    // The job title is part of the ATS set too, so it reaches the prompt.
+    expect(generationPrompts.at(-1)).toContain('Senior Financial Analyst')
   })
 })
 

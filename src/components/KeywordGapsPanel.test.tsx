@@ -41,4 +41,24 @@ describe('KeywordGapsPanel', () => {
     expect(screen.getByText(/hard/i)).toBeInTheDocument()
     expect(screen.getByText(/soft/i)).toBeInTheDocument()
   })
+
+  it('matches ATS entries through aliases and plurals', () => {
+    const result: KeywordResult = {
+      keywords: [],
+      refinedByLlm: true,
+      unknownPhrases: [],
+      ats: {
+        title: null,
+        keywords: [
+          { phrase: 'PostgreSQL', category: 'skill', must: true, credential: false, weight: 0.9, variants: ['PostgreSQL', 'postgres'], sources: ['required'] },
+          { phrase: 'container', category: 'skill', must: false, credential: false, weight: 0.5, variants: ['container'], sources: ['body'] },
+          { phrase: 'kubernetes', category: 'skill', must: false, credential: false, weight: 0.4, variants: ['kubernetes'], sources: ['body'] }
+        ]
+      }
+    }
+    render(<KeywordGapsPanel result={result} documentText="Postgres and containers" />)
+    expect(screen.queryByText('PostgreSQL')).not.toBeInTheDocument()
+    expect(screen.queryByText('container')).not.toBeInTheDocument()
+    expect(screen.getByText('kubernetes')).toBeInTheDocument()
+  })
 })

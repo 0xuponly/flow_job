@@ -454,6 +454,25 @@ export type VerificationResult =
 export type KeywordCategory = 'hard' | 'soft' | 'cert' | 'seniority'
 export type KeywordSource = 'title' | 'required' | 'preferred' | 'body'
 
+// ATS-shaped keyword profile. Built by src/atsProfile.ts from any
+// KeywordResult; additive so the legacy keyword bag is untouched.
+export type AtsCategory = 'skill' | 'cert' | 'title'
+
+export interface AtsKeyword {
+  phrase: string
+  category: AtsCategory
+  must: boolean
+  credential: boolean
+  weight: number
+  variants: string[]
+  sources: KeywordSource[]
+}
+
+export interface AtsProfile {
+  title: string | null
+  keywords: AtsKeyword[]
+}
+
 export interface KeywordEntry {
   phrase: string
   weight: number
@@ -486,6 +505,13 @@ export interface KeywordResult {
   // results from mergeKeywordResults until the orchestrator wires
   // it through in a follow-up). See YearsOfExperience above.
   yearsOfExperience?: YearsOfExperience[]
+  // ATS-shaped view of `keywords`. Present on results from
+  // extractJobKeywordsStructured / mergeKeywordResults /
+  // extractJobKeywordsV3. Absent on hand-built test objects. May be
+  // lazily materialized by the structured extractor (a memoized
+  // accessor), so read it once rather than spreading the result to
+  // probe it.
+  readonly ats?: AtsProfile
 }
 
 export interface TailorRequest {

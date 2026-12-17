@@ -851,6 +851,22 @@ describe('extractJobKeywordsStructured', () => {
     expect(flat).toEqual(structured.keywords.map((k) => k.phrase))
     expect(flat.length).toBeLessThanOrEqual(30)
   })
+
+  it('attaches an ATS profile to the structured result', () => {
+    const jd = 'Senior Python Engineer\n\nRequirements\n- Python\n- PostgreSQL\n- Communication'
+    const result = extractJobKeywordsStructured(jd)
+    expect(result.ats).toBeDefined()
+    // The real job title is attached at the IPC boundary
+    // (`keywords:extract`), so the pure extractor leaves it null.
+    expect(result.ats!.title).toBeNull()
+    const phrases = result.ats!.keywords.map((k) => k.phrase)
+    expect(phrases).toContain('python')
+    expect(phrases).not.toContain('communication')
+    // Lazily materialized and memoized: a getter, not an eager field, and
+    // the same profile on every read.
+    expect(typeof Object.getOwnPropertyDescriptor(result, 'ats')?.get).toBe('function')
+    expect(result.ats).toBe(result.ats)
+  })
 })
 
 describe('mergeKeywordResults', () => {

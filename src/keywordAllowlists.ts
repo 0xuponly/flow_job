@@ -50,6 +50,7 @@ export const KEYWORD_ALIASES: Readonly<Record<string, string>> = {
   reactjs: 'react',
   vuejs: 'vue',
   postgresql: 'postgres',
+  psql: 'postgres',
   py: 'python',
   tf: 'terraform',
   powerbi: 'power bi',
@@ -69,6 +70,8 @@ export const KEYWORD_ALIASES: Readonly<Record<string, string>> = {
 // acronym → canonical resolution.
 export const PHRASE_ALIASES: Readonly<Record<string, string>> = {
   'amazon web services': 'aws',
+  // Machine learning, the abbreviation JDs actually use.
+  ml: 'machine learning',
   'google cloud platform': 'gcp',
   'google cloud': 'gcp',
   'microsoft azure': 'azure',
@@ -409,12 +412,17 @@ export interface KeywordAllowlists {
   // token stream. Additive; the Sets above are unchanged.
   byKey: Map<string, KeywordListEntry>
   phraseBoostByKey: Map<string, KeywordListEntry>
+  // Match key -> the curated spelling from the source list (first wins).
+  // Lets the ATS profile display "PostgreSQL" without changing the
+  // legacy extractor's lowercase output.
+  displayByKey: Map<string, string>
 }
 
 let cached: KeywordAllowlists | null = null
 
-// Effective lists = committed JSON bundle + EXTRA_TERMS (deduped,
-// normalized). Computed once; the JSON file itself is never mutated.
+// Effective lists = committed JSON bundle + EXTRA_TERMS (deduped by
+// normalized form, source spelling preserved so displayByKey can show
+// "PostgreSQL"). Computed once; the JSON file itself is never mutated.
 function effectiveLists(): RawBundle {
   const merge = (base: string[], extra: string[]): string[] => {
     const seen = new Set(base.map(norm))
@@ -423,7 +431,7 @@ function effectiveLists(): RawBundle {
       const n = norm(term)
       if (n === '' || seen.has(n)) continue
       seen.add(n)
-      out.push(n)
+      out.push(term)
     }
     return out
   }
@@ -497,6 +505,19 @@ export function loadKeywordAllowlists(): KeywordAllowlists {
       category: phraseBoostByCategory.get(n) ?? 'hard'
     })
   }
+  const displayByKey = new Map<string, string>()
+  for (const list of [lists.hard, lists.soft, lists.cert, lists.seniority, lists.phrase_boost]) {
+    for (const phrase of list) {
+      const key = matchKey(phrase)
+      const existing = displayByKey.get(key)
+      if (
+        !existing ||
+        (existing === existing.toLowerCase() && phrase.trim() !== phrase.trim().toLowerCase())
+      ) {
+        displayByKey.set(key, phrase.trim())
+      }
+    }
+  }
   cached = {
     hard: new Set(lists.hard.map(norm)),
     soft: new Set(lists.soft.map(norm)),
@@ -505,7 +526,8 @@ export function loadKeywordAllowlists(): KeywordAllowlists {
     phraseBoost: new Set(lists.phrase_boost.map(norm)),
     phraseBoostByCategory,
     byKey,
-    phraseBoostByKey
+    phraseBoostByKey,
+    displayByKey
   }
   return cached
 }

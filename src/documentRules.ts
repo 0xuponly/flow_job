@@ -2,6 +2,7 @@
 // No Electron imports — this file is loaded directly by vitest.
 // See .superpowers/specs/2026-07-19-cover-letter-one-page-and-verifier-rules-design.md
 
+import { atsCoverageFor, atsMissingFor, buildAtsProfile } from './atsProfile'
 import { enforceOnePageCeilings } from './cvOnePage'
 import {
   extractJobKeywords,
@@ -229,11 +230,18 @@ export function runDocumentRuleChecks(args: {
   docType: 'cv' | 'cover_letter'
 }): RuleCheck[] {
   const { document, jobDescription, docType } = args
-  const keywords = extractJobKeywords(jobDescription)
+  const profile = buildAtsProfile(extractJobKeywordsStructured(jobDescription))
+  const atsKeywords = profile.keywords
+  const legacyKeywords = extractJobKeywords(jobDescription)
+  const keywords = atsKeywords.length > 0 ? atsKeywords.map((k) => k.phrase) : legacyKeywords
   const threshold = KEYWORD_THRESHOLDS[docType]
 
-  const coverage = keywords.length === 0 ? 1 : coverageFor(document, keywords)
-  const missing = keywords.length === 0 ? [] : missingKeywords(document, keywords)
+  const coverage = atsKeywords.length > 0
+    ? atsCoverageFor(document, atsKeywords)
+    : keywords.length === 0 ? 1 : coverageFor(document, keywords)
+  const missing = atsKeywords.length > 0
+    ? atsMissingFor(document, atsKeywords)
+    : keywords.length === 0 ? [] : missingKeywords(document, keywords)
   const coverageCheck: RuleCheck = {
     rule: 'keyword_coverage',
     passed: coverage >= threshold,

@@ -1242,10 +1242,10 @@ describe('5. the five previously-fixed defects are still fixed', () => {
     expect(rows.filter((r) => r.manual).map((r) => `${r.where}:${r.line}`).sort()).toEqual([
       'electron/aiQueue.ts:1054',
       'electron/aiQueue.ts:1056',
-      'electron/main.ts:679',
-      'electron/main.ts:727',
-      'electron/main.ts:942',
-      'electron/main.ts:988'
+      'electron/main.ts:1006',
+      'electron/main.ts:697',
+      'electron/main.ts:745',
+      'electron/main.ts:960'
     ])
     expect(rows.filter((r) => !r.manual).map((r) => `${r.where}:${r.line}`).sort()).toEqual([
       'electron/aiQueue.ts:1021',
@@ -1254,8 +1254,8 @@ describe('5. the five previously-fixed defects are still fixed', () => {
       'electron/docsAutoQueue.ts:253',
       'electron/fitAutoScore.ts:191',
       'electron/fitScorer.ts:136',
-      'electron/main.ts:696',
-      'electron/main.ts:957'
+      'electron/main.ts:714',
+      'electron/main.ts:975'
     ])
 
     // Polarity, checked against the source rather than the table: each

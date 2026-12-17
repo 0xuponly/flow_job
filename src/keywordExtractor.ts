@@ -2,9 +2,10 @@
 // imports — safe to import from anywhere, including vitest and the
 // renderer.
 
+import { buildAtsProfile } from './atsProfile'
 import { loadKeywordAllowlists, KEYWORD_ALIASES, matchKey } from './keywordAllowlists'
 import type { KeywordAllowlists } from './keywordAllowlists'
-import type { KeywordCategory, KeywordSource, KeywordEntry, KeywordResult, YearsOfExperience } from './types'
+import type { KeywordCategory, KeywordSource, KeywordEntry, KeywordResult, YearsOfExperience, AtsProfile } from './types'
 export type { KeywordCategory, KeywordSource, KeywordEntry, KeywordResult, YearsOfExperience }
 
 const REQUIRED_RE = /\b(requirements?|required|must[- ]?haves?|basic qualifications|minimum qualifications|qualifications|essential|what you(?:'|’)ll need|what you will need|what we(?:'|’)re looking for|what we are looking for|who you are|what you bring)\b/i
@@ -226,11 +227,21 @@ export function extractJobKeywordsStructured(description: string): KeywordResult
   // undefined. Empty array when no years mentions are found.
   const yearsOfExperience = extractYearsOfExperience(sections, allowlists)
 
-  return {
+  const result: KeywordResult = {
     keywords: capped.slice(0, POST_RANK_CAP),
     refinedByLlm: false,
     unknownPhrases: [],
     yearsOfExperience
+  }
+  // The ATS view is a UI-boundary projection. Fit scoring calls this per
+  // listing and never reads it, so build it on first access rather than
+  // taxing every extraction in the scan hot path.
+  let ats: AtsProfile | undefined
+  return {
+    ...result,
+    get ats(): AtsProfile {
+      return (ats ??= buildAtsProfile(result))
+    }
   }
 }
 
@@ -379,11 +390,12 @@ export function mergeKeywordResults(
   // 4. Sort by weight desc, then alphabetically.
   deduped.sort((a, b) => b.weight - a.weight || a.phrase.localeCompare(b.phrase))
 
-  return {
+  const result: KeywordResult = {
     keywords: deduped.slice(0, POST_RANK_CAP),
     refinedByLlm: llm.length > 0,
     unknownPhrases: [...unknownPhrases]
   }
+  return { ...result, ats: buildAtsProfile(result) }
 }
 
 export function extractJobKeywords(description: string): string[] {

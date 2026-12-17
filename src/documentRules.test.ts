@@ -225,6 +225,18 @@ describe('runDocumentRuleChecks', () => {
     expect(onePage.passed).toBe(false)
     expect(onePage.detail).toMatch(/exceeds/i)
   })
+
+  it('counts a keyword present under another spelling or plural', () => {
+    // psql is a spelling only the ATS matcher knows (a variant of
+    // PostgreSQL); the legacy matcher sees the JD's canonical `postgres`
+    // and would miss it. containers exercises the plural stem.
+    const doc = 'Name\nemail\n\nSKILLS & INTERESTS\nTechnical: psql, containers\n\nEXPERIENCE\nRole A\n'
+    const job = 'Requirements\n- PostgreSQL\n- container'
+    const rules = runDocumentRuleChecks({ document: doc, jobDescription: job, docType: 'cv' })
+    const kc = rules.find(r => r.rule === 'keyword_coverage')!
+    expect(kc.detail).not.toMatch(/missing/i)
+    expect(kc.detail).toMatch(/coverage 100%/)
+  })
 })
 
 describe('selectTechnicalSkills', () => {

@@ -20,6 +20,7 @@ import { scoreOneJobInBackground } from './fitScorer'
 import { countPdfPages } from '../src/cvOnePage'
 import { buildPdfHtml } from './pdfTemplate'
 import { extractJobKeywordsStructured } from '../src/keywordExtractor'
+import { buildAtsProfile } from '../src/atsProfile'
 import { scrapeJobFromUrl } from './jobScraper'
 import { scanAllBoards, BOARDS } from './jobSearch'
 import { computeScanEstimate } from './scanEstimate'
@@ -191,6 +192,7 @@ import type {
   Interview,
   Job,
   JobStatus,
+  KeywordResult,
   NotificationSource,
   NotificationJobContext,
   QueueItemView,
@@ -482,24 +484,40 @@ function registerIpc(): void {
     }
   })
 
+  // The ATS view is keyed to the real job title at this boundary; the
+  // extractor itself only sees the description.
+  function withAtsTitle(result: KeywordResult, jobTitle: string): KeywordResult {
+    // Copy the known fields instead of spreading the lazy `ats` accessor:
+    // spreading would materialize the title-less profile just to replace it.
+    const base: KeywordResult = {
+      keywords: result.keywords,
+      refinedByLlm: result.refinedByLlm,
+      unknownPhrases: result.unknownPhrases,
+      yearsOfExperience: result.yearsOfExperience
+    }
+    return { ...base, ats: buildAtsProfile(base, { jobTitle }) }
+  }
+
   ipcMain.handle('keywords:extract', async (_e, jobId: number) => {
     const job = db.getJob(jobId)
-    if (!job) return { keywords: [], refinedByLlm: false, unknownPhrases: [] }
+    if (!job) return { keywords: [], refinedByLlm: false, unknownPhrases: [], ats: { title: null, keywords: [] } }
     // v3: return the rule-only result synchronously so JobDetail's chip
     // block + gaps panel render immediately (was the v2 behavior, ~5ms).
     // The LLM-first enhancement runs in a separate IPC (`keywords:refine`)
     // in the background; if it succeeds, the renderer replaces the rule-
     // only result with the merged one (LLM candidates + unknown-phrase
     // list). If the LLM call fails, the rule-only result stands.
-    return extractJobKeywordsStructured(job.description ?? '')
+    const result = extractJobKeywordsStructured(job.description ?? '')
+    return withAtsTitle(result, job.title)
   })
 
   ipcMain.handle('keywords:refine', async (_e, jobId: number) => {
     const job = db.getJob(jobId)
-    if (!job) return { keywords: [], refinedByLlm: false, unknownPhrases: [] }
+    if (!job) return { keywords: [], refinedByLlm: false, unknownPhrases: [], ats: { title: null, keywords: [] } }
     // Runs the LLM-first v3 orchestrator. The renderer fires-and-forgets
     // this on top of the rule-only `keywords:extract` result.
-    return extractJobKeywordsV3(job.description ?? '')
+    const result = await extractJobKeywordsV3(job.description ?? '')
+    return withAtsTitle(result, job.title)
   })
 
   ipcMain.handle('jobs:recomputeFit', async (_e, id: number) => {

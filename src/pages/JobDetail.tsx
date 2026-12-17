@@ -4,8 +4,9 @@ import Modal from '../components/Modal'
 import { LocationAutocomplete } from '../components/LocationAutocomplete'
 import { KeywordGapsPanel } from '../components/KeywordGapsPanel'
 import { KeywordUnknownList } from '../components/KeywordUnknownList'
+import { AtsKeywordPanel } from '../components/AtsKeywordPanel'
 import RuleCheckList from '../components/RuleCheckList'
-import { extractJobKeywords, extractRulesFromFeedback } from '../documentRules'
+import { extractRulesFromFeedback } from '../documentRules'
 import { notify } from '../components/Notifications'
 import type { Application, Document, Job, JobStatus, KeywordCategory, KeywordResult } from '../types'
 import { STATUS_COLORS, STATUS_LABELS } from '../types'
@@ -508,7 +509,6 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
   // about the setting: "auto-queue reviews" off now really does stop the app
   // reviewing on its own, instead of being overruled by a page load.
   async function ensureDocVerified(doc: Document): Promise<{ doc: Document | null; queued: boolean }> {
-    const topKeywords = extractJobKeywords(job.description ?? '').slice(0, 10)
     let queued = false
     const v = await api.autoVerifyDocument(job.id, doc.id, doc.type)
     if ('queued' in v) {
@@ -548,8 +548,7 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
       const r = await api.autoTailorDocument({
         job_id: job.id,
         document_type: doc.type,
-        base_content: `Previous version had these issues: ${prevFeedback}\n\n---\n${prevContent}`,
-        topKeywords
+        base_content: `Previous version had these issues: ${prevFeedback}\n\n---\n${prevContent}`
       })
       if ('queued' in r) {
         // AI is rate-limited; bail with the best score we've seen so far.
@@ -592,9 +591,8 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
   // not come through here, and why is a comment on THAT function.
   async function handleTailor(type: 'cv' | 'cover_letter') {
     setTailoring(type)
-    const topKeywords = extractJobKeywords(job.description ?? '').slice(0, 10)
     try {
-      const result = await api.tailorDocument({ job_id: job.id, document_type: type, topKeywords })
+      const result = await api.tailorDocument({ job_id: job.id, document_type: type })
       if (result && typeof result === 'object' && 'queued' in result) {
         notify('AI is rate-limited — generation added to queue. Will retry automatically.', 'info')
         return
@@ -873,6 +871,40 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [prevId, nextId, editing])
+
+  // Read the ATS view once: `ats` may be a lazy getter on the result, and
+  // both the guard and the child prop want the same value.
+  const ats = structuredResult?.ats
+  // The legacy category chips. Rendered under the ATS panel when there is
+  // one, and directly when there is not (the design's fallback rule:
+  // "empty ATS set: consumers fall back to the legacy keywords list").
+  const legacyChips = structuredResult ? (
+    <>
+      {(['hard', 'soft', 'cert', 'seniority'] as const).map((cat) => {
+        const entries = structuredResult.keywords
+          .filter((k) => k.category === cat)
+          .sort((a, b) => b.weight - a.weight)
+          .slice(0, 5)
+        if (entries.length === 0) return null
+        return (
+          <section key={cat} style={{ marginBottom: 12 }}>
+            <h4 style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.5, color: 'var(--text-muted)', marginBottom: 6 }}>{CATEGORY_LABELS[cat]}</h4>
+            <div className="chip-row" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {entries.map((e) => (
+                <span
+                  key={`${e.phrase}-${e.source}`}
+                  className="chip"
+                  style={{ display: 'inline-block', padding: '2px 8px', borderRadius: 10, background: 'var(--bg-secondary)', fontSize: 11, color: 'var(--text-muted)' }}
+                >
+                  {e.phrase}
+                </span>
+              ))}
+            </div>
+          </section>
+        )
+      })}
+    </>
+  ) : null
 
   return (
     <div className="page">
@@ -1261,36 +1293,21 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
             <>
               <div className="section-title">Keywords</div>
               <div className="card">
-                {(['hard', 'soft', 'cert', 'seniority'] as const).map((cat) => {
-                  const entries = structuredResult.keywords
-                    .filter((k) => k.category === cat)
-                    .sort((a, b) => b.weight - a.weight)
-                    .slice(0, 5)
-                  if (entries.length === 0) return null
-                  return (
-                    <section key={cat} style={{ marginBottom: 12 }}>
-                      <h4 style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.5, color: 'var(--text-muted)', marginBottom: 6 }}>{CATEGORY_LABELS[cat]}</h4>
-                      <div className="chip-row" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                        {entries.map((e) => (
-                          <span
-                            key={`${e.phrase}-${e.source}`}
-                            className="chip"
-                            style={{
-                              display: 'inline-block',
-                              padding: '2px 8px',
-                              borderRadius: 10,
-                              background: 'var(--bg-secondary)',
-                              fontSize: 11,
-                              color: 'var(--text-muted)'
-                            }}
-                          >
-                            {e.phrase}
-                          </span>
-                        ))}
-                      </div>
-                    </section>
-                  )
-                })}
+                {ats && ats.keywords.length > 0 ? (
+                  <>
+                    <AtsKeywordPanel keywords={ats.keywords} />
+                    {structuredResult.keywords.length > 0 && (
+                      <details style={{ marginTop: 8 }}>
+                        <summary style={{ cursor: 'pointer', fontSize: 12, color: 'var(--text-muted)' }}>
+                          All extracted phrases (including soft skills &amp; seniority)
+                        </summary>
+                        <div style={{ marginTop: 8 }}>{legacyChips}</div>
+                      </details>
+                    )}
+                  </>
+                ) : (
+                  legacyChips
+                )}
               </div>
               <div className="section-title">Keyword gaps</div>
               <div className="card">

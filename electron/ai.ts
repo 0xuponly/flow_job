@@ -24,6 +24,7 @@ import { log } from './logger'
 import { scoreCompatibilityStructured, extractEducationLevel, extractYearsExperience } from './fitHeuristic'
 import { runDocumentRuleChecks } from '../src/documentRules'
 import { extractJobKeywordsStructured, extractJobKeywords, mergeKeywordResults } from '../src/keywordExtractor'
+import { atsKeywordsForPrompt, buildAtsProfile } from '../src/atsProfile'
 import { loadKeywordAllowlists } from '../src/keywordAllowlists'
 import type { EffortTaskId } from '../src/reasoningEffort'
 import { fingerprintKey, hostOf, redactBody } from './aiDebug'
@@ -1916,11 +1917,13 @@ export async function extractJobKeywordsV3(
       '[ai] v3 LLM extraction failed, falling back to rule-only:',
       err instanceof Error ? err.message : String(err)
     )
-    return {
+    const fallback: KeywordResult = {
       keywords: ruleCandidates,
       refinedByLlm: false,
-      unknownPhrases: []
+      unknownPhrases: [],
+      yearsOfExperience: ruleResult.yearsOfExperience
     }
+    return { ...fallback, ats: buildAtsProfile(fallback) }
   }
 
   const merged = mergeKeywordResults(llmCandidates, ruleCandidates, loadKeywordAllowlists())
@@ -1951,7 +1954,13 @@ export async function tailorDocument(request: TailorRequest, opts?: AiCallOption
     if (job.description) {
       try {
         const result = await extractJobKeywordsV3(job.description, undefined, opts)
-        refinedTopKeywords = result.keywords.map((k) => k.phrase)
+        // Rebuild with the job title: extractJobKeywordsV3 has no job context,
+        // and the title is a must-have ATS term the prompt should cover.
+        const profile = buildAtsProfile(result, { jobTitle: job.title })
+        const atsKeywords = profile.keywords
+        refinedTopKeywords = atsKeywords.length > 0
+          ? atsKeywordsForPrompt(atsKeywords)
+          : result.keywords.map((k) => k.phrase)
         keywordRefinedByLlm = result.refinedByLlm
       } catch (err) {
         log.ai.warn('[ai] tailor keyword derivation failed, falling back to flat extract:', err instanceof Error ? err.message : String(err))
