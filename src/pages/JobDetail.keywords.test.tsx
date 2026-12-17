@@ -23,6 +23,9 @@ const JOB = {
   location: 'Berlin',
   status: 'applied',
   description: 'React and TypeScript.',
+  // Clears AUTO_REGEN_MIN_FIT, so the automatic repair sweep runs in the
+  // cases that are about what it hands over. Gate cases override it.
+  score: 0.9,
   created_at: new Date().toISOString(),
   url: 'https://example.com/job/1'
 } as Job
@@ -54,10 +57,10 @@ function installApi(overrides: Record<string, unknown>): void {
   ;(window as unknown as { api: unknown }).api = api
 }
 
-function renderDetail() {
+function renderDetail(jobOver: Partial<Job> = {}) {
   return render(
     <JobDetail
-      job={JOB}
+      job={{ ...JOB, ...jobOver }}
       onBack={noop}
       onUpdate={noop}
       onDelete={noop}
@@ -166,5 +169,45 @@ describe('tailoring keyword handoff', () => {
     for (const [req] of autoTailorDocument.mock.calls) {
       expect(req).not.toHaveProperty('topKeywords')
     }
+  })
+
+  // The sweep is unattended spend, so it is fit-gated like the queue's
+  // rebuild loop. A review still runs and its result still lands on the
+  // document; only the repair ladder is skipped.
+  async function sweepWith(jobOver: Partial<Job>, score: number) {
+    const verify = vi.fn(async () => ({ kind: 'review', score, passed: score >= 70, feedback: 'weak' }))
+    const autoTailorDocument = vi.fn(async (_req: Record<string, unknown>) => ({
+      document_id: 9,
+      content: 'CV'
+    }))
+    installApi({
+      listDocuments: vi.fn(async () => [doc()]),
+      verifyDocument: verify,
+      autoTailorDocument
+    })
+    renderDetail(jobOver)
+    await waitFor(() => expect(verify).toHaveBeenCalled())
+    // Flush the post-review continuation before asserting a negative.
+    await new Promise((r) => setTimeout(r, 0))
+    return { verify, autoTailorDocument }
+  }
+
+  it('does not repair a failing review below the fit floor', async () => {
+    const { autoTailorDocument } = await sweepWith({ score: 0.5 }, 40)
+    expect(autoTailorDocument).not.toHaveBeenCalled()
+  })
+
+  it('does not repair a failing review for an unscored job', async () => {
+    const { autoTailorDocument } = await sweepWith({ score: null }, 40)
+    expect(autoTailorDocument).not.toHaveBeenCalled()
+  })
+
+  it('repairs a 75 review now that the sweep uses the pass bar', async () => {
+    // 75 used to be "good enough" here (the old floor was 70) while the
+    // queue kept regenerating anything under 80. The full ladder runs:
+    // with the reviewer's own 70-based `passed` flag as the exit, the
+    // loop would stop after one round.
+    const { autoTailorDocument } = await sweepWith({ score: 0.9 }, 75)
+    await waitFor(() => expect(autoTailorDocument).toHaveBeenCalledTimes(5))
   })
 })

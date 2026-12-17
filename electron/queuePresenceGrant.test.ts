@@ -152,6 +152,7 @@ import {
   reloadStore,
   saveApiModels,
   updateAIQueueItem,
+  updateJob,
   updateSettings
 } from './database'
 import { callAI, providerBudget, providerKey, resetModelHealth, resetProviderSpend } from './ai'
@@ -399,7 +400,7 @@ describe('the job page\'s automatic sweep buys nothing', () => {
     expect(reviewed?.promotedAt, 'nor be promoted to the top of the queue').toBeUndefined()
 
     // The regeneration loop's half of the same sweep (`ensureDocVerified`'s
-    // `autoTailorDocument`, after a review scored under 70).
+    // `autoTailorDocument`, after a review scored under the pass bar).
     const regen = jobWithDoc()
     expect(await handler('ai:autoTailor', { job_id: regen.jobId, document_type: 'cv' })).toEqual({
       queued: true
@@ -1084,6 +1085,9 @@ describe('work a click starts cannot cascade into uncapped work', () => {
     stubTransport(200, '{"score":10,"passed":false,"feedback":"needs work"}')
 
     const { jobId, documentId } = jobWithDoc()
+    // The automatic rebuild is fit-gated; this case is about the grant,
+    // so the job clears the bar.
+    updateJob(jobId, { score: 0.9 })
     enqueueWithGrant(jobId, documentId)
     expect(wire).toBe(0)
 

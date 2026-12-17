@@ -487,6 +487,11 @@ export interface TailorRequest {
   document_type: 'cv' | 'cover_letter'
   base_content?: string
   /**
+   * The reviewer's critique of the previous version, when this call is a
+   * rebuild triggered by a failing review. The prompt addresses it.
+   */
+  reviewFeedback?: string
+  /**
    * P1.7 §2 auto-regeneration: rebuild THIS document in place instead
    * of inserting a new one. Set by the queue's regeneration item so
    * the rebuilt content keeps the document's identity and its
@@ -563,6 +568,16 @@ export type AIQueueItemStatus = 'pending' | 'processing' | 'failed'
  */
 export const PASSING_REVIEW_SCORE = 80
 export const AUTO_REGEN_MAX = 5
+
+/**
+ * The fit floor for spending an automatic rebuild on a failing review.
+ * `job.score` is stored 0-1 and this is on the settings' 0-100 scale,
+ * like `auto_doc_min_fit`. A job must have a real score at or above it:
+ * no score means "not assessed", and an unassessed job is not worth
+ * five rounds of unattended LLM calls. A person pressing Tailor or
+ * Regenerate is never gated by this.
+ */
+export const AUTO_REGEN_MIN_FIT = 60
 
 /**
  * P1.8: self-healing for capped queue items.
@@ -671,6 +686,13 @@ export interface AIQueueItem {
   documentId?: number
   sectionName?: string
   extraContext?: string
+  /**
+   * The reviewer's critique that triggered this rebuild, copied from the
+   * failing review. Set only on automatic regeneration rows, and
+   * persisted with the row so a restart does not lose the reason the
+   * document is being rebuilt.
+   */
+  reviewFeedback?: string
   status: AIQueueItemStatus
   attempts: number
   lastError?: string

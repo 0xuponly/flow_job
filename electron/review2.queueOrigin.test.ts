@@ -334,6 +334,9 @@ describe('no AUTOMATIC producer can flag a row manual', () => {
 
   it('the processor\'s own review→regenerate chain writes false', async () => {
     const jobId = addJob()
+    // The automatic rebuild is fit-gated; this case is about the origin
+    // flag, so the job clears the bar.
+    updateJob(jobId, { score: 0.9 })
     const doc = createDocument('cv', 'CV', 'CONTENT', jobId)
     // A review that comes back as a real low score, so the loop fires.
     vi.mocked(ai.verifyDocumentContent).mockResolvedValueOnce({

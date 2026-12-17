@@ -9,7 +9,7 @@ import RuleCheckList from '../components/RuleCheckList'
 import { extractRulesFromFeedback } from '../documentRules'
 import { notify } from '../components/Notifications'
 import type { Application, Document, Job, JobStatus, KeywordCategory, KeywordResult } from '../types'
-import { STATUS_COLORS, STATUS_LABELS } from '../types'
+import { AUTO_REGEN_MIN_FIT, PASSING_REVIEW_SCORE, STATUS_COLORS, STATUS_LABELS } from '../types'
 import { EMPLOYMENT_TYPES, EMPLOYMENT_TYPE_LABELS, WORK_MODES, formatEmploymentType } from '../employmentType'
 import { enqueueFitRecompute, isJobInFitQueue } from '../fitQueue'
 import { toastErrorSummary, errorText } from '../aiErrorSummary'
@@ -531,7 +531,15 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
       // and doesn't keep showing a misleading 100/100 ✓.
       return { doc: { ...doc, verification_score: null, verification_feedback: v.feedback }, queued }
     }
-    if (v.score >= 70) {
+    if (v.score >= PASSING_REVIEW_SCORE) {
+      return { doc: { ...doc, verification_score: v.score, verification_feedback: v.feedback }, queued }
+    }
+    // The repair ladder is unattended spend, so it only runs for a job the
+    // candidate would pursue: a real fit score at or above the floor. No
+    // score means "not assessed", which does not clear the bar. The
+    // reviewed document keeps its score either way; a person pressing
+    // Regenerate is never gated.
+    if (job.score == null || job.score * 100 < AUTO_REGEN_MIN_FIT) {
       return { doc: { ...doc, verification_score: v.score, verification_feedback: v.feedback }, queued }
     }
     let prevContent = doc.content
@@ -543,8 +551,9 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
     while (attempts < MAX_ATTEMPTS) {
       attempts++
       // The automatic channel, like the review above: this loop is the
-      // sweep's own repair ladder, reached because a review scored under 70,
-      // and nobody pressed Regenerate. Same five-rounds shape, app's budget.
+      // sweep's own repair ladder, reached because a review scored under
+      // the pass bar, and nobody pressed Regenerate. Same five-rounds
+      // shape, app's budget.
       const r = await api.autoTailorDocument({
         job_id: job.id,
         document_type: doc.type,
@@ -576,7 +585,9 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
       }
       bestScore = v2.score
       prevFeedback = v2.feedback
-      if (v2.passed) break
+      // The same bar the queue uses; `v2.passed` is the reviewer's own
+      // 70-based flag and would stop one round early.
+      if (v2.score >= PASSING_REVIEW_SCORE) break
     }
     const final = await api.listDocuments(job.id).then((ds) => ds.find((d) => d.id === bestId))
     return {

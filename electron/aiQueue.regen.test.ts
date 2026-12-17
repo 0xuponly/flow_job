@@ -144,13 +144,18 @@ async function drain(maxPasses = 60): Promise<number> {
   throw new Error(`queue did not drain within ${maxPasses} passes`)
 }
 
-function makeJob() {
+function makeJob(over: { score?: number | null } = {}) {
   return createJob({
     title: 'Senior Engineer',
     company: 'Acme',
     location: 'Remote',
     url: 'https://example.com/job/regen-1',
-    description: 'Senior Python engineer wanted.'
+    description: 'Senior Python engineer wanted.',
+    // The automatic rebuild is fit-gated (AUTO_REGEN_MIN_FIT); these
+    // cases are about the loop itself, so the job clears the bar unless
+    // a case says otherwise.
+    score: 0.9,
+    ...over
   }).job
 }
 
@@ -181,8 +186,8 @@ beforeEach(() => {
 // to be verify -> fail -> regenerate -> STOP, which left the user
 // looking at a document nothing had ever reviewed.
 describe('auto review -> regenerate loop', () => {
-  function seedFailingDoc() {
-    const job = makeJob()
+  function seedFailingDoc(score: number | null = 0.9) {
+    const job = makeJob({ score })
     const doc = createDocument('cover_letter', 'Cover Letter — Acme', 'ORIGINAL COVER LETTER', job.id)
     addAIQueueItem({ type: 'verify', jobId: job.id, documentId: doc.id })
     return { job, doc }
@@ -275,6 +280,55 @@ describe('auto review -> regenerate loop', () => {
     expect(rec.generations).toHaveLength(0)
     expect(getDocument(doc.id)).toBeUndefined()
   })
+
+  it('does not rebuild a failing review for a job below the fit floor', async () => {
+    const { doc } = seedFailingDoc(0.5)
+    const rec = stubLlm(40)
+
+    await drain()
+
+    // Review still ran and its result stands on the row; the app just
+    // stops spending unattended LLM calls on a job below AUTO_REGEN_MIN_FIT.
+    expect(rec.reviews).toHaveLength(1)
+    expect(rec.generations).toHaveLength(0)
+    expect(getDocument(doc.id)?.auto_regen_attempts ?? 0).toBe(0)
+  })
+
+  it('does not rebuild a failing review for an unscored job', async () => {
+    // No score means "not assessed", which does not clear the bar.
+    const { doc } = seedFailingDoc(null)
+    const rec = stubLlm(40)
+
+    await drain()
+
+    expect(rec.reviews).toHaveLength(1)
+    expect(rec.generations).toHaveLength(0)
+    expect(getDocument(doc.id)?.auto_regen_attempts ?? 0).toBe(0)
+  })
+
+  it('rebuilds at exactly the fit floor', async () => {
+    seedFailingDoc(0.6)
+    const rec = stubLlm(40)
+
+    await drain()
+
+    expect(rec.generations).toHaveLength(AUTO_REGEN_MAX)
+  })
+
+  it('hands the review feedback and the rejected version to the rebuild prompt', async () => {
+    seedFailingDoc()
+    const rec = stubLlm(40)
+
+    await drain()
+
+    // Every rebuild answers the review before it, whose stub feedback is
+    // "Thin on evidence."; the first rebuild also quotes the version the
+    // review rejected, so the model can fix specific issues instead of
+    // rewriting blind.
+    expect(rec.generations.length).toBeGreaterThan(0)
+    for (const g of rec.generations) expect(g).toContain('Thin on evidence.')
+    expect(rec.generations[0]).toContain('ORIGINAL COVER LETTER')
+  })
 })
 
 // The base CV is the user's master document. It is shown next to every
@@ -327,6 +381,8 @@ describe('the base CV is never sent to the AI reviewer', () => {
     expect(getDocument(base.id)?.auto_regen_attempts ?? 0).toBe(0)
     expect(getDocument(base.id)?.content).toBe(BASE_DOC_MARKER)
     expect(rec.everyRequest.some((r) => r.includes(BASE_DOC_MARKER))).toBe(false)
+    // ...and the FIRST generation invented no review section it was not given.
+    expect(rec.generations[0]).not.toContain('rejected by review')
   })
 
   it('is still shown to the user alongside the job', async () => {

@@ -16,6 +16,7 @@ import { pausedOnCallCap, waitingOnAvailableProvider } from '../src/queueWaiting
 import type { AIQueueItem, Job, QueueItemView, QueueRunningItem } from './types'
 import {
   AUTO_REGEN_MAX,
+  AUTO_REGEN_MIN_FIT,
   AUTO_REVIVE_COOLDOWN_MS,
   AUTO_REVIVE_MAX,
   PASSING_REVIEW_SCORE,
@@ -789,7 +790,11 @@ async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
           const result = await tailorDocument({
             job_id: item.jobId,
             document_type: docType,
-            document_id: item.documentId
+            document_id: item.documentId,
+            // A rebuild triggered by a failing review carries the
+            // reviewer's critique into the prompt; a first generation
+            // has none and is unchanged.
+            reviewFeedback: item.reviewFeedback
           }, opts)
           const ms = Date.now() - startedAt
 
@@ -891,6 +896,15 @@ async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
           // must not feed the loop — callers already treat skip as
           // "no review happened".
           if (result.kind === 'review' && result.score < PASSING_REVIEW_SCORE) {
+            // FIT GATE: an automatic rebuild is unattended spend, so it
+            // is only spent on a job the candidate would actually
+            // pursue. `score` is stored 0-1 and the floor is 0-100, on
+            // the same scale as `auto_doc_min_fit`. No score means "not
+            // assessed", which does not clear the bar either. A person
+            // pressing Tailor or Regenerate is never gated - this is
+            // the queue deciding on its own.
+            const job = getJob(item.jobId)
+            if (!job || job.score == null || job.score * 100 < AUTO_REGEN_MIN_FIT) return
             // The counter is read and bumped on the document the
             // review just ran against. That is also the document the
             // regeneration below REPLACES IN PLACE, so the budget
@@ -924,7 +938,11 @@ async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
               // replacement has to BE this document for the loop to
               // re-enter (and for the user's job to keep pointing at
               // the reviewed, regenerated one).
-              documentId: item.documentId
+              documentId: item.documentId,
+              // The critique the rebuild has to answer. Without it the
+              // rebuilt document was written blind to the review that
+              // caused it.
+              reviewFeedback: result.feedback
             })
           }
           break

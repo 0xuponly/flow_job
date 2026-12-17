@@ -328,7 +328,8 @@ export type AIQueueItemType = 'generate_cv' | 'generate_cover_letter' | 'regener
 export const AUTO_REVIVE_MAX = 3
 
 /**
- * Mirrors PASSING_REVIEW_SCORE / AUTO_REGEN_MAX in electron/types.ts.
+ * Mirrors PASSING_REVIEW_SCORE / AUTO_REGEN_MAX / AUTO_REGEN_MIN_FIT
+ * in electron/types.ts.
  *
  * The Settings copy has to state what the main process will actually
  * do — "auto-regenerates up to 5x if the review scores below 80" is a
@@ -339,13 +340,15 @@ export const AUTO_REVIVE_MAX = 3
  * copy is a consequence of the behaviour rather than a copy of it.
  *
  * Kept as literals rather than shared over IPC for the same reason as
- * AUTO_REVIVE_MAX: duplicating two integers is cheaper than a round
+ * AUTO_REVIVE_MAX: duplicating a few integers is cheaper than a round
  * trip on every Settings render. types.test.ts asserts they still
  * equal the main-process constants, so the duplication cannot rot
  * quietly.
  */
 export const PASSING_REVIEW_SCORE = 80
 export const AUTO_REGEN_MAX = 5
+/** Fit floor (0-100) for an automatic rebuild; see electron/types.ts. */
+export const AUTO_REGEN_MIN_FIT = 60
 
 export type AIQueueItemStatus = 'pending' | 'processing' | 'failed'
 
@@ -518,6 +521,8 @@ export interface TailorRequest {
   job_id: number
   document_type: 'cv' | 'cover_letter'
   base_content?: string
+  /** The reviewer's critique when this is a rebuild; see electron/types.ts. */
+  reviewFeedback?: string
 }
 
 export interface TailorResult {

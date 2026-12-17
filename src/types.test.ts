@@ -184,6 +184,10 @@ describe('renderer/main constant mirrors', () => {
     expect(renderer.PASSING_REVIEW_SCORE).toBe(main.PASSING_REVIEW_SCORE)
   })
 
+  it('mirrors the fit floor the automatic rebuild is spent at', () => {
+    expect(renderer.AUTO_REGEN_MIN_FIT).toBe(main.AUTO_REGEN_MIN_FIT)
+  })
+
   it('mirrors the auto-revive budget', () => {
     expect(renderer.AUTO_REVIVE_MAX).toBe(main.AUTO_REVIVE_MAX)
   })

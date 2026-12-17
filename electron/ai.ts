@@ -1986,6 +1986,20 @@ ${keywordLine}
 CRITICAL — TRUTHFULNESS: reference ONLY the candidate's actual experience, skills, and projects from the Base CV / Background below. Do NOT fabricate employers, job titles, technologies, achievements, or metrics. You may reword and reframe the candidate's real experience to align with the role, but you must not invent anything that is not in the Base CV.`
         })()
 
+  // A rebuild triggered by a failing review carries the reviewer's
+  // critique. The rejected version is still on its row at this point (the
+  // rebuild replaces it only after the model answers), so the prompt can
+  // quote it next to the feedback instead of making the model guess what
+  // "thin on evidence" referred to.
+  const rejected = request.reviewFeedback && request.document_id
+    ? getDocument(request.document_id)
+    : undefined
+  const reviewSection = request.reviewFeedback
+    ? `\nA previous version of this document was rejected by review.${
+        rejected ? `\n\nPrevious version:\n${rejected.content}` : ''
+      }\n\nReview feedback (address every point):\n${request.reviewFeedback}\n`
+    : ''
+
   const userPrompt = `Job Title: ${job.title}
 Company: ${job.company}
 Location: ${job.location ?? 'Not specified'}
@@ -1998,7 +2012,7 @@ Candidate Email: ${settings.user_email || ''}
 
 Base CV / Background:
 ${baseContent}
-
+${reviewSection}
 ${request.document_type === 'cover_letter' ? 'Write a tailored cover letter.' : 'Tailor this CV for the role.'}`
 
   let content: string

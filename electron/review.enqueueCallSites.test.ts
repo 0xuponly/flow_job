@@ -207,11 +207,11 @@ const INVENTORY: Record<string, { line: number; manual: boolean; present?: boole
     { line: 1006, manual: true, present: true, why: 'tailor:quickApply — Quick Apply, which has NO direct call at all' }
   ],
   'electron/aiQueue.ts': [
-    { line: 858, manual: false, why: 'processor: generation finished, chain the review' },
-    { line: 920, manual: false, why: 'processor: review failed, auto-regenerate the document' },
-    { line: 1021, manual: false, why: 'processor: tailor_job_docs finished, review each new document' },
+    { line: 863, manual: false, why: 'processor: generation finished, chain the review' },
+    { line: 934, manual: false, why: 'processor: review failed, auto-regenerate the document' },
+    { line: 1039, manual: false, why: 'processor: tailor_job_docs finished, review each new document' },
     {
-      line: 1054,
+      line: 1072,
       manual: true,
       why:
         "processor: a lane tailor_job_docs' provider REFUSED, so the missing " +
@@ -226,7 +226,7 @@ const INVENTORY: Record<string, { line: number; manual: boolean; present?: boole
         'it can enqueue anything, so there is nothing here to inherit.'
     },
     {
-      line: 1056,
+      line: 1074,
       manual: true,
       why: 'the same handoff for the cover-letter half'
     }
@@ -615,7 +615,7 @@ function automaticFunctions(where: string): Set<string> {
 const RENDERER_INVENTORY: Record<string, { method: string; inside: string; why: string }[]> = {
   'src/pages/JobDetail.tsx': [
     { method: 'autoVerifyDocument', inside: 'ensureDocVerified', why: 'the mount sweep\'s review of one unreviewed document' },
-    { method: 'autoTailorDocument', inside: 'ensureDocVerified', why: 'the sweep\'s regeneration loop, after a review scored under 70' },
+    { method: 'autoTailorDocument', inside: 'ensureDocVerified', why: 'the sweep\'s regeneration loop, after a review scored under the pass bar' },
     { method: 'autoVerifyDocument', inside: 'ensureDocVerified', why: 'the sweep\'s re-review of the document it just rebuilt' },
     { method: 'tailorDocument', inside: 'handleTailor', why: 'the Tailor / Generate button' },
     { method: 'verifyDocument', inside: 'handleReview', why: 'the Review button' },
@@ -1098,9 +1098,9 @@ it('agrees with the tree, producer for producer and fan-out included', () => {
     // and from the comment.
     const automatic = callSites().filter((c) => !c.manual)
     expect(automatic.map((c) => `${c.where}:${c.line}`).sort()).toEqual([
-      'electron/aiQueue.ts:1021',
-      'electron/aiQueue.ts:858',
-      'electron/aiQueue.ts:920',
+      'electron/aiQueue.ts:1039',
+      'electron/aiQueue.ts:863',
+      'electron/aiQueue.ts:934',
       'electron/docsAutoQueue.ts:253',
       'electron/fitAutoScore.ts:191',
       'electron/fitScorer.ts:136',
@@ -1119,8 +1119,8 @@ it('agrees with the tree, producer for producer and fan-out included', () => {
       new RegExp(`There are ${WORDS[automatic.length]} automatic producers`)
     )
     // Every producer it names, including the fan-out this comment used
-    // to omit (aiQueue.ts:1021 — a different producer from the
-    // generation → review chaining at :857, which fires for a directly
+    // to omit (aiQueue.ts:1039 — a different producer from the
+    // generation → review chaining at :863, which fires for a directly
     // queued generate_*). Both line numbers are the INVENTORY's, and the
     // two assertions above are what makes saying so here honest: a stale
     // number in this comment would be the same rot the case exists to

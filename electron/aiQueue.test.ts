@@ -660,14 +660,12 @@ describe('P1.7 review < 80 -> auto-regenerate (cap 5)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockedGetQueue.mockReturnValue([])
-    // A job that EXISTS, with no fit score. `undefined` used to read as
-    // "nothing to order by", which is all `pickOrder` ever asked this
-    // for — but `enqueue` asks the SAME question for a second, load-
-    // bearing reason (is this job still on the board?) and reads
-    // `undefined` as DELETED. A live job with a null score keeps the
-    // ordering assertions honest (null sorts last) while answering the
-    // existence check truthfully.
-    mockedGetJob.mockImplementation((id: number) => scoredJob({ id, score: null, fit_source: null }))
+    // A job that EXISTS and clears the automatic-rebuild fit floor
+    // (AUTO_REGEN_MIN_FIT), so the loop cases below reach the loop.
+    // Existence still matters: `enqueue` reads `undefined` as DELETED.
+    // The gate itself (below the floor, no score) is covered end to end
+    // in aiQueue.regen.test.ts.
+    mockedGetJob.mockImplementation((id: number) => scoredJob({ id, score: 0.9, fit_source: null }))
     mockedGetRegen.mockReturnValue(0)
     mockedBumpRegen.mockReturnValue(1)
   })
@@ -1618,6 +1616,10 @@ describe('clearing while a pass is mid-flight', () => {
     // fresh generate_cv. After a clear it must enqueue nothing.
     const read = racingStore([{ type: 'verify', jobId: 1 }])
     mockedGetDocument.mockReturnValue({ id: 50, job_id: 1, type: 'cv' } as never)
+    // The job clears the fit gate, so the epoch check is what stops the
+    // enqueue. Without a score the gate would return first and this case
+    // would pass even if the epoch check were deleted.
+    mockedGetJob.mockImplementation((id: number) => ({ id, score: 0.9 } as Job))
     let fired = false
     mockedVerify.mockImplementation(async () => {
       if (!fired) { fired = true; clearQueue() }
@@ -2247,8 +2249,10 @@ describe('completion notifications', () => {
 
     // Failing: the regen loop owns it, and the document's own score is what
     // the user acts on. At the attempt cap so the case stops there instead
-    // of enqueueing a regeneration.
+    // of enqueueing a regeneration. The job clears the fit gate, so the cap
+    // is the operative stop rather than the gate returning first.
     mockedNotify.mockClear()
+    mockedGetJob.mockImplementation((id: number) => scoredJob({ id, score: 0.9, fit_source: null }))
     mockedGetQueue.mockReturnValue([queueItem({ id: 'v2', type: 'verify', jobId: 7, documentId: 5 })])
     mockedVerify.mockResolvedValue(
       { kind: 'review', score: PASSING_REVIEW_SCORE - 1, passed: false, feedback: 'x', rules: [] } as never
