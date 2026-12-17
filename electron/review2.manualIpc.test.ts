@@ -109,7 +109,7 @@ import {
 import { processQueue, stopQueueProcessor } from './aiQueue'
 import { sanitizeDocument } from './tailorJobDocs'
 import { runDocumentRuleChecks } from '../src/documentRules'
-import type { CreateJobInput, Document } from './types'
+import type { CreateJobInput, Document, KeywordResult } from './types'
 
 const storeFile = join(STORE_DIR, 'apply-assistant-data.json')
 const keyFile = join(STORE_DIR, 'apply-assistant-key')
@@ -758,5 +758,48 @@ describe('F2: exactly one sanitization per generation, on every lane', () => {
     expect(readFileSync('electron/preload.ts', 'utf8')).toMatch(
       /tailorDocument: \(request\) => ipcRenderer\.invoke\('ai:tailor', request\)/
     )
+  })
+})
+
+// ---------------------------------------------------------------------------
+// ATS title wiring at the IPC boundary
+// ---------------------------------------------------------------------------
+
+/**
+ * `withAtsTitle` (electron/main.ts) is how the real job title reaches the
+ * ATS profile: the extractor itself only sees the description. Nothing else
+ * pins it, so deleting the helper - or one of its two call sites - used to
+ * leave the whole suite green.
+ */
+describe('keywords IPC: the ATS profile is keyed to the real job title', () => {
+  beforeEach(() => {
+    addApiModel({ name: 'm', base_url: 'https://llm.test/v1', api_key: 'k', model: 'm', enabled: true })
+    vi.unstubAllGlobals()
+    provider()
+    resetModelHealth()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    resetModelHealth()
+  })
+
+  it('keywords:extract (the rule-only path) carries the title', async () => {
+    const jobId = addJob({
+      title: 'Staff Backend Engineer',
+      description: 'Requirements\n- PostgreSQL\n- Kubernetes'
+    })
+    const out = (await invoke('keywords:extract', jobId)) as KeywordResult
+    expect(out.ats?.title).toBe('Staff Backend Engineer')
+    expect(out.ats?.keywords.find((k) => k.category === 'title')).toMatchObject({
+      phrase: 'Staff Backend Engineer',
+      must: true
+    })
+  })
+
+  it('keywords:refine (the LLM path) carries the title too', async () => {
+    const jobId = addJob({ title: 'Staff Backend Engineer', description: JOB_DESCRIPTION })
+    const out = (await invoke('keywords:refine', jobId)) as KeywordResult
+    expect(out.ats?.title).toBe('Staff Backend Engineer')
   })
 })

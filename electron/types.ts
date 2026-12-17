@@ -486,7 +486,6 @@ export interface TailorRequest {
   job_id: number
   document_type: 'cv' | 'cover_letter'
   base_content?: string
-  topKeywords?: string[]
   /**
    * P1.7 §2 auto-regeneration: rebuild THIS document in place instead
    * of inserting a new one. Set by the queue's regeneration item so

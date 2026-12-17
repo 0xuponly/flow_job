@@ -147,7 +147,7 @@ async function loadHarvardTemplate(): Promise<string> {
   return cachedTemplate
 }
 
-function buildHarvardCvInstructions(template: string, topKeywords?: string[]): string {
+function buildHarvardCvInstructions(template: string, keywords?: string[]): string {
   return `You are an expert career coach. Tailor the candidate's CV for the specific job posting using the EXACT Harvard format demonstrated by the template below. The template is the source of truth — preserve its structure, section order, spacing, capitalization, and TAB-based alignment exactly as shown.
 
 === HARVARD CV TEMPLATE (source of truth) ===
@@ -193,10 +193,10 @@ ONE-PAGE RULE (overrides verbosity):
 - If the candidate has more, prioritize the items most relevant to the target job and DROP the rest. Do not abbreviate, do not shrink, do not move to a second page.
 - Never pad with filler to "fill" the page — sparse is correct when the background is sparse.
 
-${topKeywords && topKeywords.length > 0
+${keywords && keywords.length > 0
   ? `KEYWORD COVERAGE (overrides verbosity):
 - Aim to mention at least 90% of the key terms from the job description.
-- High-priority keywords (include where truthful): ${topKeywords.join(', ')}
+- High-priority keywords (include where truthful): ${keywords.join(', ')}
 
 `
  : `KEYWORD COVERAGE (overrides verbosity):
@@ -1945,27 +1945,25 @@ export async function tailorDocument(request: TailorRequest, opts?: AiCallOption
 
   // Derive structured keywords from the job description via the v3
   // orchestrator (LLM-first with rule-pipeline safety net). The orchestrator
-  // returns the refined topKeywords + unknownPhrases. If the LLM is
+  // returns the refined keyword list + unknownPhrases. If the LLM is
   // unavailable, the orchestrator falls back to the rule-only result; the
   // prompt still gets keyword coverage hints rather than nothing.
-  let refinedTopKeywords: string[] | undefined = request.topKeywords
+  let refinedTopKeywords: string[] | undefined
   let keywordRefinedByLlm = false
-  if (!refinedTopKeywords || refinedTopKeywords.length === 0) {
-    if (job.description) {
-      try {
-        const result = await extractJobKeywordsV3(job.description, undefined, opts)
-        // Rebuild with the job title: extractJobKeywordsV3 has no job context,
-        // and the title is a must-have ATS term the prompt should cover.
-        const profile = buildAtsProfile(result, { jobTitle: job.title })
-        const atsKeywords = profile.keywords
-        refinedTopKeywords = atsKeywords.length > 0
-          ? atsKeywordsForPrompt(atsKeywords)
-          : result.keywords.map((k) => k.phrase)
-        keywordRefinedByLlm = result.refinedByLlm
-      } catch (err) {
-        log.ai.warn('[ai] tailor keyword derivation failed, falling back to flat extract:', err instanceof Error ? err.message : String(err))
-        refinedTopKeywords = extractJobKeywords(job.description)
-      }
+  if (job.description) {
+    try {
+      const result = await extractJobKeywordsV3(job.description, undefined, opts)
+      // Rebuild with the job title: extractJobKeywordsV3 has no job context,
+      // and the title is a must-have ATS term the prompt should cover.
+      const profile = buildAtsProfile(result, { jobTitle: job.title })
+      const atsKeywords = profile.keywords
+      refinedTopKeywords = atsKeywords.length > 0
+        ? atsKeywordsForPrompt(atsKeywords)
+        : result.keywords.map((k) => k.phrase)
+      keywordRefinedByLlm = result.refinedByLlm
+    } catch (err) {
+      log.ai.warn('[ai] tailor keyword derivation failed, falling back to flat extract:', err instanceof Error ? err.message : String(err))
+      refinedTopKeywords = extractJobKeywords(job.description)
     }
   }
 

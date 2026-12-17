@@ -67,6 +67,14 @@ describe('canonicalization', () => {
     expect(stemToken('processes')).toBe(stemToken('process'))
     expect(stemToken('aws')).toBe('aws')
   })
+
+  it('stems an -ing noun and its plural to the same token', () => {
+    // "strings" used to lose only the plural ("string"), while "string"
+    // itself hit the -ing rule ("str"), so the pair never met. The plural
+    // is unwrapped before the verb endings now.
+    expect(stemToken('strings')).toBe(stemToken('string'))
+    expect(stemToken('buildings')).toBe(stemToken('building'))
+  })
 })
 
 describe('concept merge and metadata', () => {

@@ -13,6 +13,7 @@ import {
   loadKeywordAllowlists,
   matchKey
 } from './keywordAllowlists'
+import { LLM_DENY_LIST } from './keywordDenyLists'
 import type {
   AtsKeyword,
   AtsProfile,
@@ -70,6 +71,9 @@ export function canonicalKey(phrase: string): string {
 export function stemToken(token: string): string {
   const t = token.toLowerCase()
   if (t.length <= 4) return t
+  // Unwrap the plural of an -ing noun first, so singular and plural meet:
+  // "strings" -> "string" -> "str", the same as "string".
+  if (t.endsWith('ings')) return stemToken(t.slice(0, -1))
   if (t.endsWith('ies')) return `${t.slice(0, -3)}y`
   if (t.endsWith('ing') || t.endsWith('ed')) {
     const s = t.slice(0, t.endsWith('ing') ? -3 : -2)
@@ -149,9 +153,9 @@ function mergeGroup(entries: KeywordEntry[]): AtsKeyword {
 }
 
 const ATS_DENY_LIST: ReadonlySet<string> = new Set([
-  // Locations / degree / employment boilerplate (the LLM prompt's list).
-  'canada', 'united states', 'united kingdom', 'years experience',
-  'university degree', 'remote', 'full-time', 'full time',
+  // Locations / degree / employment boilerplate: the extractor's list,
+  // shared rather than restated so the two cannot drift.
+  ...LLM_DENY_LIST,
   // Generic soft-skill filler that every JD mentions.
   'communication', 'teamwork', 'leadership', 'problem solving',
   'detail oriented', 'time management', 'self starter', 'self-starter',
