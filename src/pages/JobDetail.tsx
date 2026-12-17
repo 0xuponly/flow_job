@@ -620,10 +620,10 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
         source: 'ai',
         message: `Generation failed: ${toastErrorSummary(errorText(err))}`,
         // The whole rotation, which `toastErrorSummary` deliberately threw
-        // away to keep the toast short. On the manual path there is no
-        // queue row and therefore no `lastError` holding this anywhere
-        // else — summarising it on screen lost it from every surface the
-        // user and support can reach.
+        // away to keep the toast short. The press's queue row keeps its own
+        // `lastError`, but that is a queue detail rather than the answer to
+        // the button - summarising it on screen still loses it from the
+        // surface the user is actually looking at.
         fullMessage: errorText(err),
         job: jobContext(currentJob),
       })

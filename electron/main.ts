@@ -12,7 +12,7 @@ import {
   verifyManifest,
   wrapDekWithPassphrase
 } from './backupCrypto'
-import { tailorDocument, generateFollowUpMessage, regenerateSection, verifyDocumentContent, scoreJobFit, extractJobKeywordsV3, RateLimitError, resetModelHealthByIds, withAiOperation, type AiCallOptions } from './ai'
+import { tailorDocument, generateFollowUpMessage, verifyDocumentContent, scoreJobFit, extractJobKeywordsV3, RateLimitError, resetModelHealthByIds, withAiOperation, type AiCallOptions } from './ai'
 import { withTargetLock, documentTargetKey, jobLaneTargetKey } from './targetLock'
 import { providerSpendRows, type ProviderSpend } from './providerSpend'
 import { sanitizeDocument } from './tailorJobDocs'
@@ -57,8 +57,8 @@ function stripHmac(manifest: Record<string, unknown>): Record<string, unknown> {
 }
 import { formatLocation } from './utils'
 import { notifyStoreChanged } from './notifyStoreChanged'
-import { startQueueProcessor, stopQueueProcessor, enqueue, listQueueInPickOrder, retryQueueItem, removeQueueItem, clearQueue, aiQueueBlockedState, runningQueueItems } from './aiQueue'
-import type { AIQueueBlockedState } from './aiQueue'
+import { startQueueProcessor, stopQueueProcessor, enqueue, enqueueAndWait, listQueueInPickOrder, retryQueueItem, removeQueueItem, clearQueue, aiQueueBlockedState, runningQueueItems, settleAllWaiters, settleWaitersForJob } from './aiQueue'
+import type { AIQueueBlockedState, QueueOutcome } from './aiQueue'
 import { scheduleNextAutoScan, cancelAutoScan, markScanStarted, markScanCompleted, restartAutoScanTimer } from './autoScan'
 import { scheduleNextFitAutoScore, restartFitAutoScoreTimer, enqueueScoreFitBacklog } from './fitAutoScore'
 import { scheduleNextDocsAutoQueue, restartDocsAutoQueueTimer, enqueueDocsBacklog } from './docsAutoQueue'
@@ -339,6 +339,20 @@ async function tailorAndSanitize(
 
 function registerIpc(): void {
   /**
+   * The answer to a press that went through the queue.
+   *
+   * The renderer's contract is the old inline one: the task's result when it
+   * ran, `{ queued: true }` when it parked (throttled, out of budget, provider
+   * down - the row stays and retries), and a real rejection for any other
+   * failure (the queue row keeps its own copy of that error for the panel).
+   */
+  function answered<T>(outcome: QueueOutcome<T>): T | { queued: true } {
+    if (outcome.kind === 'parked') return { queued: true }
+    if (outcome.kind === 'error') throw outcome.error
+    return outcome.value
+  }
+
+  /**
    * The one flag that says "a person asked for this".
    *
    * The same division the queue draws with `manualQueued` on a row, applied
@@ -449,9 +463,25 @@ function registerIpc(): void {
   ipcMain.handle('jobs:update', (_e, id: number, fields: Partial<CreateJobInput & { status: JobStatus }>) =>
     db.updateJob(id, fields)
   )
-  ipcMain.handle('jobs:delete', (_e, id: number) => db.deleteJob(id))
-  ipcMain.handle('jobs:deleteMany', (_e, ids: number[]) => db.deleteJobs(ids))
-  ipcMain.handle('jobs:dedupe', () => db.dedupeJobs())
+  ipcMain.handle('jobs:delete', (_e, id: number) => {
+    const out = db.deleteJob(id)
+    // The store write dropped the job's queue rows; settle any press waiting
+    // on one so its button promise cannot hang.
+    settleWaitersForJob(id)
+    return out
+  })
+  ipcMain.handle('jobs:deleteMany', (_e, ids: number[]) => {
+    const out = db.deleteJobs(ids)
+    for (const id of ids) settleWaitersForJob(id)
+    return out
+  })
+  ipcMain.handle('jobs:dedupe', () => {
+    const out = db.dedupeJobs()
+    // Merged jobs take their queue rows with them; which ids lost is the
+    // store's answer, so settle everything rather than guess.
+    settleAllWaiters()
+    return out
+  })
   ipcMain.handle('jobs:search', (_e, query: string) => db.searchJobs(query))
   ipcMain.handle('jobs:importFromUrl', async (_e, url: string) => {
     _importAbortController = new AbortController()
@@ -684,18 +714,20 @@ function registerIpc(): void {
     }
   }
   // The Review button (JobDetail's `handleReview`, the document's own
-  // "Review" action).
-  ipcMain.handle('documents:verify', async (_e, jobId: number, documentId: number, docType: 'cv' | 'cover_letter') => {
-    const out = await reviewDocumentNow(jobId, documentId, docType, true)
-    if (!('throttled' in out)) return out
-    // From here the queue is the ONLY thing that will answer this press, so
-    // the row has to carry the request the user is still waiting on.
-    // `manual`: an already-queued review is revived and moved to the top of
-    // its tier rather than being refused or duplicated. `present` as well:
-    // the window is still showing a spinner on this document, so this row
-    // must get an attempt the call budget cannot refuse.
-    enqueue({ type: 'verify', jobId, documentId }, { manual: true, present: true })
-    return { queued: true }
+  // "Review" action). It is a queue row now: the press waits for the row's
+  // own settlement, so the answer is unchanged, while the Queue tab can show
+  // the task. `manual`: a duplicate is promoted rather than stacked.
+  // `present`: the window is showing a spinner on this document, so the
+  // claim must be exempt from the call budget - see the note above MANUAL.
+  ipcMain.handle('documents:verify', async (_e, jobId: number, documentId: number, _docType: 'cv' | 'cover_letter') => {
+    const outcome = await enqueueAndWait<VerificationResult>(
+      { type: 'verify', jobId, documentId },
+      { manual: true, present: true }
+    )
+    // The inline path used to refresh the doc-derived status right after the
+    // review; keep that at the same moment (only when a review really ran).
+    if (outcome.kind === 'result') db.recomputeJobStatusFromDocs(jobId)
+    return answered(outcome)
   })
   // The job page's automatic sweep (`runLoad` -> `ensureDocVerified`), which
   // runs on mount, on the sidebar's Refresh, and after every Generate /
@@ -713,10 +745,11 @@ function registerIpc(): void {
     if (!('throttled' in out)) return out
     return { queued: enqueue({ type: 'verify', jobId, documentId }) !== null }
   })
-  // `manual`: the user pressed Regenerate, so if this is already queued it
-  // is revived and moved to the top of its tier rather than being refused or
-  // duplicated. `present`: nobody has answered this press yet, so its row
-  // must not wait on a budget.
+  // A queue row now, like the Review and Generate buttons: the press waits
+  // for the row's settlement, so the answer is unchanged, while the Queue tab
+  // can show the task. `manual`: a duplicate is promoted rather than stacked.
+  // `present`: nobody has answered this press yet, so its claim must not wait
+  // on a budget.
   //
   // NO AUTOMATIC TWIN, unlike documents:verify and ai:tailor above, and the
   // reason is that there is nothing to have one for: no automatic producer of
@@ -728,25 +761,8 @@ function registerIpc(): void {
   // buttons, which is what makes this `present: true` true rather than
   // merely plausible. Re-derived by review.enqueueCallSites.test.ts.
   ipcMain.handle('documents:regenerateSection', async (_e, documentId: number, sectionName: string, jobId: number, extraContext?: string) => {
-    try {
-      // `manual`: the user pressed Regenerate — see `MANUAL` above.
-      return await withAiOperation(
-        () =>
-          withTargetLock([documentTargetKey(documentId)], () =>
-            regenerateSection(documentId, sectionName, jobId, extraContext, undefined, MANUAL)
-          ),
-        'user'
-      )
-    } catch (err) {
-      // ProviderCooldownError included, deliberately — see the note above
-      // documents:verify. Nothing was spent, so this is a deferral of the
-      // user's own request, not a second attempt.
-      if (err instanceof RateLimitError) {
-        enqueue({ type: 'regenerate_section', jobId, documentId, sectionName, extraContext }, { manual: true, present: true })
-        return { queued: true }
-      }
-      throw err
-    }
+    const outcome = await enqueueAndWait<string>({ type: 'regenerate_section', jobId, documentId, sectionName, extraContext }, { manual: true, present: true })
+    return answered(outcome)
   })
   ipcMain.handle('documents:exportPdf', async (_e, title: string, content: string, docType: string, documentId: number | null, company?: string, position?: string) => {
     const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } })
@@ -948,20 +964,23 @@ function registerIpc(): void {
       throw err
     }
   }
-  // The Tailor / Generate button (JobDetail's `handleTailor`). `manual`: an
-  // already-queued generation item for this document is revived and promoted
-  // to the top of its tier instead of being duplicated. `present` as well as
-  // `manual` — see the note above MANUAL: the button answered "queued", so
-  // from here the queue is the only thing that will produce the document, and
-  // the user is waiting on it.
+  // The Tailor / Generate button (JobDetail's `handleTailor`). A queue row
+  // now, like every other producer: the press waits for the row's settlement,
+  // so the renderer keeps its synchronous answer while the Queue tab shows
+  // the task. `manual`: an already-queued generation is promoted rather than
+  // duplicated. `present`: the button is still showing a spinner, so the
+  // claim must be exempt from the call budget - see the note above MANUAL.
   ipcMain.handle('ai:tailor', async (_e, request: TailorRequest) => {
-    const out = await tailorDocumentNow(request, true)
-    if (!('throttled' in out)) return out
-    enqueue(
-      { type: request.document_type === 'cv' ? 'generate_cv' : 'generate_cover_letter', jobId: request.job_id },
+    const outcome = await enqueueAndWait<TailorResult>(
+      {
+        type: request.document_type === 'cv' ? 'generate_cv' : 'generate_cover_letter',
+        jobId: request.job_id,
+        documentId: request.document_id,
+        reviewFeedback: request.reviewFeedback
+      },
       { manual: true, present: true }
     )
-    return { queued: true }
+    return answered(outcome)
   })
   // The job page's automatic regeneration loop, from the mount sweep. Neither
   // flag, for the reasons above `documents:autoVerify`; and `queued` is the
@@ -1008,7 +1027,13 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('db:clearSeenUrls', () => db.clearSeenUrls())
-  ipcMain.handle('db:clearAllData', () => db.clearAllData())
+  ipcMain.handle('db:clearAllData', () => {
+    const out = db.clearAllData()
+    // The store (and the queue's id counter) was replaced; a waiter left
+    // over could otherwise receive a later row's result under the same id.
+    settleAllWaiters()
+    return out
+  })
 
   ipcMain.handle('db:retrofitLocations', () => {
     const result = db.retrofitLocations()
@@ -1437,6 +1462,9 @@ function registerIpc(): void {
         outcome: isWrapped ? 'wrapped' : 'legacy'
       })
     }
+    // The store was replaced wholesale by the reload above; no waiter from
+    // the previous data set may survive to read the restored queue's rows.
+    settleAllWaiters()
     return { ok: true, warning: warnings[0] || undefined }
   })
 

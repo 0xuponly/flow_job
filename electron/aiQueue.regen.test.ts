@@ -51,7 +51,8 @@ import {
   updateSettings
 } from './database'
 import { resetModelHealth } from './ai'
-import { processQueue, enqueue } from './aiQueue'
+import { listActiveNotifications } from './notifications'
+import { processQueue, enqueue, enqueueAndWait, clearQueue } from './aiQueue'
 import { AUTO_REGEN_MAX, type Document } from './types'
 
 const REVIEW_PROMPT_MARKER = 'strict career-document reviewer'
@@ -328,6 +329,105 @@ describe('auto review -> regenerate loop', () => {
     expect(rec.generations.length).toBeGreaterThan(0)
     for (const g of rec.generations) expect(g).toContain('Thin on evidence.')
     expect(rec.generations[0]).toContain('ORIGINAL COVER LETTER')
+  })
+})
+
+// A button press is a queue row now, and the handler waits on it. These
+// pin the three answers that wait can produce: the result, "parked" when
+// the row cannot run, and one shared row when two presses ask for the
+// same unit.
+describe('a press waiting on its own queue row', () => {
+  it('resolves with the generation result without an explicit processQueue', async () => {
+    const job = makeJob()
+    stubLlm(95)
+
+    // No processQueue() call: the enqueue's own kick is what runs it.
+    const outcome = await enqueueAndWait<{ content: string; document_id: number }>(
+      { type: 'generate_cv', jobId: job.id },
+      { manual: true, present: true }
+    )
+
+    expect(outcome.kind).toBe('result')
+    if (outcome.kind !== 'result') return
+    expect(outcome.value.content).toContain('Alex Rivera')
+    expect(getDocument(outcome.value.document_id)).toBeTruthy()
+    await drain()
+    // The handler's return IS the answer to a press; the completion
+    // notification is for background work nobody is watching.
+    const messages = listActiveNotifications().rows.map((r) => r.full_message)
+    expect(messages.some((m) => m.includes('CV generated'))).toBe(false)
+    // ...while the chained review, which nobody waited on, still announces.
+    expect(messages.some((m) => m.includes('Document review finished'))).toBe(true)
+  })
+
+  it('settles "parked" when the row cannot run, and keeps the row', async () => {
+    const job = makeJob()
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      new Response(JSON.stringify({ error: { message: 'rate limited' } }), {
+        status: 429,
+        headers: { 'content-type': 'application/json' }
+      })
+    ))
+
+    const outcome = await enqueueAndWait(
+      { type: 'generate_cv', jobId: job.id },
+      { manual: true, present: true }
+    )
+
+    expect(outcome).toEqual({ kind: 'parked' })
+    // Not lost: the row is still there and the queue is what answers it
+    // later.
+    expect(getAIQueue().some((q) => q.type === 'generate_cv')).toBe(true)
+  })
+
+  it('shares one row between two presses for the same unit', async () => {
+    const job = makeJob()
+    const rec = stubLlm(95)
+    const item = { type: 'generate_cv' as const, jobId: job.id }
+
+    const [a, b] = await Promise.all([
+      enqueueAndWait(item, { manual: true, present: true }),
+      enqueueAndWait(item, { manual: true, present: true })
+    ])
+
+    expect(a.kind).toBe('result')
+    expect(b).toEqual(a)
+    // One row, one generation: the second press landed on the first's row.
+    expect(rec.generations).toHaveLength(1)
+    await drain()
+  })
+
+  it('settles "parked" when the provider is blocked, instead of waiting out the outage', async () => {
+    const job = makeJob()
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      new Response(JSON.stringify({ error: { message: 'rate limited' } }), {
+        status: 429,
+        headers: { 'content-type': 'application/json' }
+      })
+    ))
+    // The first press spends the only model into its cooldown window.
+    await enqueueAndWait({ type: 'generate_cv', jobId: job.id }, { manual: true, present: true })
+
+    // The second finds the provider blocked at PASS level: processItem never
+    // runs, so only the pass's own park can answer it.
+    const outcome = await enqueueAndWait(
+      { type: 'generate_cv', jobId: job.id },
+      { manual: true, present: true }
+    )
+    expect(outcome).toEqual({ kind: 'parked' })
+  })
+
+  it('a queue clear answers a waiting press', async () => {
+    const job = makeJob()
+    stubLlm(95)
+    const waiting = enqueueAndWait(
+      { type: 'generate_cv', jobId: job.id },
+      { manual: true, present: true }
+    )
+    // Races the kicked pass on purpose: whichever of the two stops the row,
+    // the press must be answered rather than left pending.
+    clearQueue()
+    await expect(waiting).resolves.toEqual({ kind: 'parked' })
   })
 })
 

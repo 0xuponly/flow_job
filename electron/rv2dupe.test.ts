@@ -1204,15 +1204,18 @@ describe('5. the five previously-fixed defects are still fixed', () => {
       // exactly the class of false positive this audit must not have.
       const lines = code(readFileSync(file, 'utf8')).split('\n')
       lines.forEach((line, i) => {
-        if (!/(?<![\w$.])enqueue\s*\(/.test(line)) return
+        // `enqueueAndWait` is `enqueue` plus a promise the IPC handler
+        // waits on; the generic argument is part of the call.
+        if (!/(?<![\w$.])enqueue(?:AndWait)?(?:\s*<[^>]*>)?\s*\(/.test(line)) return
         if (line.includes('function enqueue')) return
-        // The call's arguments can wrap, and a flag on the fourth line of
+        // The call's arguments can wrap, and a flag on the tenth line of
         // a call is still that call's flag — so the window is read rather
-        // than the line. Four lines is what the widest call in the tree
-        // needs, and a stray `manual:` that far from an `enqueue(` would
+        // than the line. Ten lines covers the widest call in the tree,
+        // including `enqueueAndWait`'s multi-line item literal, and a
+        // stray `manual:` that far from an `enqueue(` would
         // over-classify this row and fail the expectation below, which is
         // the direction that errs loudly.
-        const window = lines.slice(i, i + 4).join('\n')
+        const window = lines.slice(i, i + 10).join('\n')
         // "Carries a manual flag", not "passes the literal `manual: true`":
         // a processor finishing a person's row passes that row's own
         // origin (`manual: item.manualQueued === true`), and filing that
@@ -1240,22 +1243,22 @@ describe('5. the five previously-fixed defects are still fixed', () => {
     // `pausedCapRows` sit above every one of these sites. Same cross-check,
     // same answer — no call site added, removed or reclassified.
     expect(rows.filter((r) => r.manual).map((r) => `${r.where}:${r.line}`).sort()).toEqual([
-      'electron/aiQueue.ts:1072',
-      'electron/aiQueue.ts:1074',
-      'electron/main.ts:1006',
-      'electron/main.ts:697',
-      'electron/main.ts:745',
-      'electron/main.ts:960'
+      'electron/aiQueue.ts:1104',
+      'electron/aiQueue.ts:1106',
+      'electron/main.ts:1025',
+      'electron/main.ts:723',
+      'electron/main.ts:764',
+      'electron/main.ts:974'
     ])
     expect(rows.filter((r) => !r.manual).map((r) => `${r.where}:${r.line}`).sort()).toEqual([
-      'electron/aiQueue.ts:1039',
-      'electron/aiQueue.ts:863',
-      'electron/aiQueue.ts:934',
+      'electron/aiQueue.ts:1071',
+      'electron/aiQueue.ts:891',
+      'electron/aiQueue.ts:966',
       'electron/docsAutoQueue.ts:253',
       'electron/fitAutoScore.ts:191',
       'electron/fitScorer.ts:136',
-      'electron/main.ts:714',
-      'electron/main.ts:975'
+      'electron/main.ts:746',
+      'electron/main.ts:994'
     ])
 
     // Polarity, checked against the source rather than the table: each

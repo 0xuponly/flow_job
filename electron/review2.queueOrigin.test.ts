@@ -464,6 +464,9 @@ it('...and a row a real handler queued really does revive with the switch off', 
     updateSettings(ALL_OFF)
     vi.mocked(ai.tailorDocument).mockRejectedValueOnce(new RateLimitError('429'))
     await handlers.get('ai:tailor')!({}, { job_id: jobId, document_type: 'cv' })
+    // The press's row runs through the queue now; let the run's own
+    // bookkeeping release it before poking at the row.
+    await new Promise((r) => setTimeout(r, 0))
     vi.mocked(ai.tailorDocument).mockClear() // count only the REVIVAL's call
     const row = getAIQueue()[0]
     expect(row.manualQueued).toBe(true)

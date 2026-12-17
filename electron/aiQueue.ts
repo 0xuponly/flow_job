@@ -176,6 +176,11 @@ function parkBlockedRow(item: AIQueueItem, providerFreeAt: number, now: number):
     blockedCount,
     lastError: PROVIDERS_COOLING_DOWN_MESSAGE
   })
+  // A press waiting on this row gets the same answer the inline handler
+  // used to give on a cooldown: "queued". The row stays and runs later;
+  // the waiter must not sit through the outage. Idempotent with the
+  // `finally` in processItem, which settles the same way.
+  settleWaiter(item.id, { kind: 'parked' })
   return waitMs
 }
 
@@ -493,13 +498,21 @@ function pickOrder(items: AIQueueItem[]): AIQueueItem[] {
     return score
   }
   return [...items].sort((a, b) => {
-    const tier = priorityTier(a.type) - priorityTier(b.type)
+    // A row a person is WAITING on outranks the background tiers,
+    // including score_fit. The presence grant is exactly that claim: it
+    // exists for one press and is spent at the claim. The old inline press
+    // never queued at all, so without this a button could sit behind the
+    // whole fit backlog - hundreds of rows, hours at capacity 1 - while its
+    // spinner was on screen. Every other ordering rule below is unchanged.
+    const tierA = a.userPresentAt !== undefined ? -1 : priorityTier(a.type)
+    const tierB = b.userPresentAt !== undefined ? -1 : priorityTier(b.type)
+    const tier = tierA - tierB
     if (tier !== 0) return tier
     // Inside a tier, a manual re-add wins. This is the "bump it to the
     // top" the user asked for, and it is deliberately scoped to the
     // tier: `score_fit` is tier 0 and the project rule is that fit
-    // scoring outranks everything, so promoting a `verify` must not lift
-    // it past a queued `score_fit`. Within the tier the boost also beats
+    // scoring outranks everything - except a press somebody is waiting on,
+    // which the tier above puts first. Within the tier the boost also beats
     // the fit-score comparison below, because a user who just asked for
     // this item is a stronger signal than a heuristic that was sampled
     // when the item happened to be enqueued.
@@ -665,9 +678,18 @@ async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
   // the existence check is free and it is asked FIRST, which is also what
   // lets the clear below be keyed on the grant rather than on the snapshot.
   const stored = getAIQueue().find((q) => q.id === item.id)
-  if (!stored) return
+  if (!stored) {
+    // The row was deleted between the pass's snapshot and this claim, by a
+    // path that does not go through the queue API (a job delete, a store
+    // restore). The press has nothing left to run; answer it like a park.
+    settleWaiter(item.id, { kind: 'parked' })
+    return
+  }
   const grant = stored.userPresentAt
   const opts: AiCallOptions = { manual: grant !== undefined }
+  // Set by the catch for a failure that is the press's answer (not a
+  // throttle/park), settled in the finally. See the catch.
+  let hardFailure: { error: unknown } | null = null
   try {
     // Inside the try: if this write throws there is nothing useful to
     // record for the item, and letting it escape would abort the whole
@@ -818,7 +840,7 @@ async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
             docType,
             getJob(item.jobId)?.description ?? ''
           )
-          setDocumentContent(result.document_id, sanitized.content, result.modelUsed)
+          const stored = setDocumentContent(result.document_id, sanitized.content, result.modelUsed)
 
           // DOC-DERIVED STATUS. `recomputeJobStatusFromDocs` is the only thing
           // that moves a job out of Sourced, and until now the per-unit cases
@@ -848,6 +870,12 @@ async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
           })
           removeAIQueueItem(item.id)
           await recordQueueCompletion(item)
+          // Answer the press that started this row (if one is waiting):
+          // exactly the shape the inline handler used to return.
+          settleWaiter(item.id, {
+            kind: 'result',
+            value: { content: sanitized.content, document_id: stored?.id ?? result.document_id }
+          })
           // P1.7 §2: chain the review, exactly as the `tailor_job_docs`
           // case does. Without this the cycle was verify -> regenerate ->
           // STOP: the rebuilt document was never reviewed again, so the
@@ -868,9 +896,10 @@ async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
             removeAIQueueItem(item.id)
             return
           }
-          await regenerateSection(item.documentId, item.sectionName, item.jobId, item.extraContext, undefined, opts)
+          const text = await regenerateSection(item.documentId, item.sectionName, item.jobId, item.extraContext, undefined, opts)
           removeAIQueueItem(item.id)
           await recordQueueCompletion(item, `section ${item.sectionName}`)
+          settleWaiter(item.id, { kind: 'result', value: text })
           break
         }
         case 'verify': {
@@ -889,6 +918,9 @@ async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
           if (result.kind === 'review' && result.score >= PASSING_REVIEW_SCORE) {
             await recordQueueCompletion(item, `score ${result.score}`)
           }
+          // Answer the press (if any) with the review itself, whatever kind
+          // it was; the regeneration below is the app's own follow-up.
+          settleWaiter(item.id, { kind: 'result', value: result })
           // P1.7 §2: review < PASSING_REVIEW_SCORE triggers one
           // auto-regeneration of the SAME doc type, bounded by
           // AUTO_REGEN_MAX attempts. A `skip` result (deleted document,
@@ -1080,9 +1112,15 @@ async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
         }
         }
       })
-    })
+    }, opts.manual ? 'user' : 'background')
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Unknown error'
+    // A hard failure is the press's answer as much as a result is; a
+    // throttle or budget park is not (the row stays and retries, so the
+    // press gets "queued"). Recorded here and settled in the `finally`,
+    // after the retry bookkeeping has been written - settling earlier
+    // would hand the caller a row that is still mid-write.
+    if (!(err instanceof RateLimitError)) hardFailure = { error: err }
 
     // A block, not a failure. `callAI` throws this when every eligible
     // model is inside its cooldown window, which means it never reached
@@ -1247,6 +1285,10 @@ async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
     // progress, so keeping the claim would be a lie of the same kind the
     // stranded flag is careful not to tell.
     runningRowIds.delete(item.id)
+    // The waiter's answer, after every write of this run: the case's own
+    // result if it settled one, the hard failure if there was one, and
+    // "parked" otherwise. A no-op when the case already answered.
+    settleWaiter(item.id, hardFailure ? { kind: 'error', error: hardFailure.error } : { kind: 'parked' })
   }
 }
 
@@ -1538,6 +1580,12 @@ async function runPassGuarded(drain: boolean): Promise<void> {
     if (tickTopUpPending) {
       tickTopUpPending = false
       requestTickTopUp()
+    }
+    // A press that arrived mid-pass could not be launched by it (the pass's
+    // snapshot predates the row), so replay it against a fresh snapshot.
+    if (kickPending) {
+      kickPending = false
+      void tickQueue()
     }
   }
 }
@@ -2072,6 +2120,9 @@ export function retryQueueItem(id: number): QueueItemView[] {
  */
 export function removeQueueItem(id: number): QueueItemView[] {
   removeAIQueueItem(id)
+  // A waiter on this row has no run left to answer it; the press falls back
+  // to the queued path, like any other row that stops moving.
+  settleWaiter(id, { kind: 'parked' })
   return listQueueInPickOrder()
 }
 
@@ -2098,6 +2149,8 @@ export function removeQueueItem(id: number): QueueItemView[] {
 export function clearQueue(): { removed: number; queue: QueueItemView[] } {
   clearEpoch++
   const removed = clearAIQueue()
+  // Every waited row is gone; the presses fall back to the queued path.
+  settleAllWaiters()
   return { removed, queue: listQueueInPickOrder() }
 }
 
@@ -2414,10 +2467,17 @@ function mayReviveUnattended(item: AIQueueItem): boolean {
   return autoQueueAllows(item)
 }
 
-export function enqueue(
+interface EnqueueOutcome {
+  /** The row this request is about - new, or the duplicate it landed on. */
+  row: AIQueueItem | null
+  /** Whether this call CREATED the row (the public `enqueue` contract). */
+  added: boolean
+}
+
+function enqueueRow(
   item: Omit<AIQueueItem, 'id' | 'createdAt' | 'nextRetryAt' | 'attempts' | 'status' | 'promotedAt' | 'manualQueued' | 'userPresentAt'>,
   opts?: { manual?: boolean; present?: boolean }
-): AIQueueItem | null {
+): EnqueueOutcome {
   // PROVENANCE and PRESENCE, decided once and from one place, because they
   // are different claims and the code below uses them for different things.
   //
@@ -2441,7 +2501,7 @@ export function enqueue(
   // a manual enqueue is a person asking for this work and is never
   // gated. Checked before the duplicate scan so a suppressed automatic
   // enqueue cannot even revive a failed row.
-  if (!userAsked && !autoQueueAllows(item)) return null
+  if (!userAsked && !autoQueueAllows(item)) return { row: null, added: false }
   // THE JOB HAS TO EXIST. Checked before the duplicate scan for the same
   // reason the auto-queue gate is: a refusal must not revive anything on
   // its way past.
@@ -2467,7 +2527,7 @@ export function enqueue(
   // this prevents — and it would refuse work the user DID ask for in the
   // one race where the job is deleted between them reading the board and
   // pressing the button, on a document that is still in the store.
-  if (!getJob(item.jobId)) return null
+  if (!getJob(item.jobId)) return { row: null, added: false }
   const norm = (v: number | string | undefined | null): number | string | null => v ?? null
   // Matches PENDING, PROCESSING AND FAILED.
   //
@@ -2549,7 +2609,7 @@ export function enqueue(
     // answer, and it deletes the row, grant included.
     if (userIsPresent) patch.userPresentAt = Date.now()
     if (Object.keys(patch).length > 0) updateAIQueueItem(existing.id, patch)
-    return null
+    return { row: { ...existing, ...patch }, added: false }
   }
   // Written explicitly as `false`, not left absent: absent is the legacy
   // spelling and this is a fresh row, so recording the origin now is what
@@ -2559,11 +2619,135 @@ export function enqueue(
   // automatic row and on every automatic re-add, which is the direction that
   // matters: the spend cap's exemption is reachable from a click and from
   // nothing else.
-  return addAIQueueItem({
-    ...item,
-    manualQueued: userAsked,
-    ...(userIsPresent ? { userPresentAt: Date.now() } : {})
-  })
+  return {
+    row: addAIQueueItem({
+      ...item,
+      manualQueued: userAsked,
+      ...(userIsPresent ? { userPresentAt: Date.now() } : {})
+    }),
+    added: true
+  }
+}
+
+/**
+ * The row-creating half of `enqueue`, with the public contract kept intact.
+ *
+ * `enqueue` answers `null` both for "refused" and for "landed on an existing
+ * row", which is all its callers ever needed. `enqueueAndWait` needs the id
+ * of the row it is waiting on, so the one implementation answers the richer
+ * question and this wrapper preserves the old answer.
+ */
+export function enqueue(
+  item: Omit<AIQueueItem, 'id' | 'createdAt' | 'nextRetryAt' | 'attempts' | 'status' | 'promotedAt' | 'manualQueued' | 'userPresentAt'>,
+  opts?: { manual?: boolean; present?: boolean }
+): AIQueueItem | null {
+  const { row, added } = enqueueRow(item, opts)
+  return added ? row : null
+}
+
+// ---------------------------------------------------------------------------
+// Waiting on a row.
+//
+// A button press used to run its AI work INLINE in the IPC handler, so it was
+// never a queue row and the Queue tab could not show it. The handler now
+// enqueues like every other producer and waits here for the row's settlement,
+// which keeps the renderer's synchronous contract while making the queue the
+// one execution path.
+// ---------------------------------------------------------------------------
+
+export type QueueOutcome<T = unknown> =
+  | { kind: 'result'; value: T }
+  | { kind: 'parked' }
+  | { kind: 'error'; error: unknown }
+
+interface Waiter {
+  promise: Promise<QueueOutcome>
+  resolve: (outcome: QueueOutcome) => void
+  /** The job the row is about, so a job delete can settle its presses. */
+  jobId: number
+}
+
+/** One waiter per row id; a second press on the same row shares it. */
+const waiters = new Map<number, Waiter>()
+
+/**
+ * Settle the row's waiter, if any.
+ *
+ * Called with a result by the cases that produce one, and with `parked` by
+ * every path that stops moving the row (failure, park, clear, removal) plus
+ * a `finally` safety net. A press whose row parks still has its row in the
+ * queue - the handler answers "queued", exactly like the old throttled path.
+ */
+function settleWaiter(id: number, outcome: QueueOutcome): void {
+  const waiter = waiters.get(id)
+  if (!waiter) return
+  waiters.delete(id)
+  waiter.resolve(outcome)
+}
+
+/** Settle every waiter - the rows are gone (a queue clear or a store swap). */
+export function settleAllWaiters(outcome: QueueOutcome = { kind: 'parked' }): void {
+  for (const id of [...waiters.keys()]) settleWaiter(id, outcome)
+}
+
+/**
+ * Settle the presses waiting on rows for this job.
+ *
+ * A job delete drops its queue rows in the store write, outside the queue
+ * API, so nothing in `aiQueue` would ever settle those waiters - the button
+ * promise would hang forever. Called by the delete handlers.
+ */
+export function settleWaitersForJob(jobId: number): void {
+  for (const [id, waiter] of [...waiters]) {
+    if (waiter.jobId === jobId) settleWaiter(id, { kind: 'parked' })
+  }
+}
+
+/**
+ * Replay a kicked pass once the running one releases the guard.
+ *
+ * A press during a pass must not wait for the 30s poll: the running pass
+ * snapshotted the queue before the press's row existed, so it will never
+ * launch it. Same mechanism as `tickTopUpPending`, for the same reason.
+ */
+let kickPending = false
+
+function kickQueue(): void {
+  if (passInFlight) {
+    kickPending = true
+    return
+  }
+  void tickQueue()
+}
+
+/**
+ * Enqueue a request and wait for the row to settle.
+ *
+ * The handler holds no AI slot and no target lock while waiting - the
+ * row's own `processItem` takes both. `manual` + `present` for a button
+ * press: the row is promoted within its tier and its claim is exempt from
+ * the provider cap, which is what a person waiting on an answer is owed.
+ */
+export function enqueueAndWait<T = unknown>(
+  item: Omit<AIQueueItem, 'id' | 'createdAt' | 'nextRetryAt' | 'attempts' | 'status' | 'promotedAt' | 'manualQueued' | 'userPresentAt'>,
+  opts?: { manual?: boolean; present?: boolean }
+): Promise<QueueOutcome<T>> {
+  const { row } = enqueueRow(item, opts)
+  if (!row) return Promise.resolve({ kind: 'parked' })
+  // A press means NOW. A duplicate row waiting out a retry clock would
+  // otherwise keep the press waiting for the clock, and the person asked
+  // for this work, not for the app's backoff schedule.
+  if (row.nextRetryAt > Date.now()) updateAIQueueItem(row.id, { nextRetryAt: 0 })
+  const existing = waiters.get(row.id)
+  if (existing) {
+    kickQueue()
+    return existing.promise as Promise<QueueOutcome<T>>
+  }
+  let resolve!: (outcome: QueueOutcome) => void
+  const promise = new Promise<QueueOutcome>((r) => { resolve = r })
+  waiters.set(row.id, { promise, resolve, jobId: row.jobId })
+  kickQueue()
+  return promise as Promise<QueueOutcome<T>>
 }
 
 /**
@@ -2650,6 +2834,10 @@ const COMPLETION_LABELS: Record<string, string> = {
 async function recordQueueCompletion(item: AIQueueItem, detail?: string): Promise<void> {
   const label = COMPLETION_LABELS[item.type]
   if (!label) return
+  // A press is still waiting on this row: the handler's return value is the
+  // answer, and a notification for work the user is watching would be noise.
+  // The waiter is settled after this call in every case that records one.
+  if (waiters.has(item.id)) return
   try {
     const { addNotification } = await import('./notifications')
     const { notifyStoreChanged } = await import('./notifyStoreChanged')

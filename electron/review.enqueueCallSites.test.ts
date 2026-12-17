@@ -106,7 +106,7 @@ function callSites(): CallSite[] {
       return lo + 1
     }
     const stripped = lines.join('\n')
-    for (const m of stripped.matchAll(/(?<![\w$.])enqueue\s*\(/g)) {
+    for (const m of stripped.matchAll(/(?<![\w$.])enqueue(?:AndWait)?(?:\s*<[^>]*>)?\s*\(/g)) {
       const line = lineOf(m.index)
       const text = m[0]
       // `export function enqueue(` is the declaration, not a call site.
@@ -199,19 +199,19 @@ const INVENTORY: Record<string, { line: number; manual: boolean; present?: boole
   // of the audit being that both columns are read off the tree rather than
   // promised in prose.
   'electron/main.ts': [
-    { line: 697, manual: true, present: true, why: 'documents:verify — the Review button, queued when the direct call was throttled' },
-    { line: 714, manual: false, why: 'documents:autoVerify — the job page\'s MOUNT SWEEP. The app\'s own review work: no provenance, no grant, and gated by auto_queue_verify_* like any other automatic review' },
-    { line: 745, manual: true, present: true, why: 'documents:regenerateSection — the Regenerate button, likewise' },
-    { line: 960, manual: true, present: true, why: 'ai:tailor — Tailor / Generate, likewise' },
-    { line: 975, manual: false, why: 'ai:autoTailor — the same sweep\'s regeneration loop. Automatic for both halves of the misclassification' },
-    { line: 1006, manual: true, present: true, why: 'tailor:quickApply — Quick Apply, which has NO direct call at all' }
+    { line: 723, manual: true, present: true, why: 'documents:verify — the Review button' },
+    { line: 746, manual: false, why: 'documents:autoVerify — the job page\'s MOUNT SWEEP. The app\'s own review work: no provenance, no grant, and gated by auto_queue_verify_* like any other automatic review' },
+    { line: 764, manual: true, present: true, why: 'documents:regenerateSection — the Regenerate button' },
+    { line: 974, manual: true, present: true, why: 'ai:tailor — Tailor / Generate, likewise' },
+    { line: 994, manual: false, why: 'ai:autoTailor — the same sweep\'s regeneration loop. Automatic for both halves of the misclassification' },
+    { line: 1025, manual: true, present: true, why: 'tailor:quickApply — Quick Apply, which has NO direct call at all' }
   ],
   'electron/aiQueue.ts': [
-    { line: 863, manual: false, why: 'processor: generation finished, chain the review' },
-    { line: 934, manual: false, why: 'processor: review failed, auto-regenerate the document' },
-    { line: 1039, manual: false, why: 'processor: tailor_job_docs finished, review each new document' },
+    { line: 891, manual: false, why: 'processor: generation finished, chain the review' },
+    { line: 966, manual: false, why: 'processor: review failed, auto-regenerate the document' },
+    { line: 1071, manual: false, why: 'processor: tailor_job_docs finished, review each new document' },
     {
-      line: 1072,
+      line: 1104,
       manual: true,
       why:
         "processor: a lane tailor_job_docs' provider REFUSED, so the missing " +
@@ -226,7 +226,7 @@ const INVENTORY: Record<string, { line: number; manual: boolean; present?: boole
         'it can enqueue anything, so there is nothing here to inherit.'
     },
     {
-      line: 1074,
+      line: 1106,
       manual: true,
       why: 'the same handoff for the cover-letter half'
     }
@@ -334,10 +334,10 @@ it('leaves the ungated type with no automatic producer at all', () => {
     // about who may call them.
     const granted = sites.filter((s) => s.present)
     expect(granted.map((s) => `${s.where}:${s.line}`).sort()).toEqual([
-      'electron/main.ts:1006',
-      'electron/main.ts:697',
-      'electron/main.ts:745',
-      'electron/main.ts:960'
+      'electron/main.ts:1025',
+      'electron/main.ts:723',
+      'electron/main.ts:764',
+      'electron/main.ts:974'
     ])
     for (const site of granted) {
       const entry = INVENTORY[site.where]?.find((e) => e.line === site.line)
@@ -384,7 +384,7 @@ it('leaves the ungated type with no automatic producer at all', () => {
         `${channel} must still be registered — the sweep needs a channel of its own`
       ).toBe(true)
     }
-    const sweepRows = ['electron/main.ts:714', 'electron/main.ts:975']
+    const sweepRows = ['electron/main.ts:746', 'electron/main.ts:994']
     for (const at of sweepRows) {
       const [where, line] = at.split(':')
       const site = sites.find((s) => s.where === where && s.line === Number(line))
@@ -396,7 +396,7 @@ it('leaves the ungated type with no automatic producer at all', () => {
     // (the four `present` sites above) plus exactly these two.
     expect(
       sites.filter((s) => s.where === 'electron/main.ts').map((s) => s.line).sort((a, b) => a - b)
-    ).toEqual([697, 714, 745, 960, 975, 1006])
+    ).toEqual([723, 746, 764, 974, 994, 1025])
   })
 
   it('never lets the refused-lane handoff inherit a grant', () => {
@@ -1098,14 +1098,14 @@ it('agrees with the tree, producer for producer and fan-out included', () => {
     // and from the comment.
     const automatic = callSites().filter((c) => !c.manual)
     expect(automatic.map((c) => `${c.where}:${c.line}`).sort()).toEqual([
-      'electron/aiQueue.ts:1039',
-      'electron/aiQueue.ts:863',
-      'electron/aiQueue.ts:934',
+      'electron/aiQueue.ts:1071',
+      'electron/aiQueue.ts:891',
+      'electron/aiQueue.ts:966',
       'electron/docsAutoQueue.ts:253',
       'electron/fitAutoScore.ts:191',
       'electron/fitScorer.ts:136',
-      'electron/main.ts:714',
-      'electron/main.ts:975'
+      'electron/main.ts:746',
+      'electron/main.ts:994'
     ])
 
     const src = readFileSync('electron/aiQueue.ts', 'utf8')
@@ -1119,8 +1119,8 @@ it('agrees with the tree, producer for producer and fan-out included', () => {
       new RegExp(`There are ${WORDS[automatic.length]} automatic producers`)
     )
     // Every producer it names, including the fan-out this comment used
-    // to omit (aiQueue.ts:1039 — a different producer from the
-    // generation → review chaining at :863, which fires for a directly
+    // to omit (aiQueue.ts:1052 — a different producer from the
+    // generation → review chaining at :872, which fires for a directly
     // queued generate_*). Both line numbers are the INVENTORY's, and the
     // two assertions above are what makes saying so here honest: a stale
     // number in this comment would be the same rot the case exists to

@@ -471,21 +471,26 @@ describe('the job page\'s automatic sweep buys nothing', () => {
     // ...and the same switch, with the same spent budget, does not stop the
     // person. This is the pairing the whole design rests on, so both halves
     // are asserted in one place rather than in two that could drift.
+    //
+    // The press is a queue row now, and its own run is the attempt the cap
+    // cannot refuse. The provider is made reachable so the CAP is the only
+    // thing in the way - the same isolation the old tail got from
+    // resetModelHealth. The single grant is consumed by that run; what is
+    // left on the row is the app's ordinary capped retry, which is the
+    // design: one grant per press.
     stubTransport(429)
+    resetModelHealth()
     const press = jobWithDoc()
+    const before = wire
     expect(await handler('documents:verify', press.jobId, press.documentId, 'cv')).toEqual({
       queued: true
     })
     const row = rowFor(press.jobId)
     expect(row, "a person's request is queued whatever the switches say").toBeTruthy()
-    expect(row!.userPresentAt, 'and it is a press, so it carries the grant').toBeTypeOf('number')
+    expect(wire, 'the press reaches the provider').toBe(before + 1)
+    expect(row!.userPresentAt, 'the one grant was spent on that run').toBeUndefined()
     expect(row!.manualQueued).toBe(true)
-
-    const before = wire
-    resetModelHealth()
-    await processQueue()
-    expect(wire, "the press reaches the provider; the sweep's work does not").toBe(before + 1)
-    expectNotCapParked(rowFor(press.jobId), "the press, with auto_queue_verify_cv off")
+    expectNotCapParked(row, 'the press, with auto_queue_verify_cv off')
   })
 })
 
@@ -561,46 +566,46 @@ describe('a click is never refused by the daily budget', () => {
 
   it('Verify, Regenerate and Tailor — queued as a rate-limit fallback', async () => {
     // The three the reviewer accepted as having an uncapped direct path, and
-    // they do — `MANUAL` skips the cap. But the direct call had already
-    // thrown by the time their row exists, the window was handed "queued", and
-    // the queue is therefore the only thing that will answer. A person
-    // waiting on a spinner is a person waiting on a spinner.
+    // they do. Each press is a queue row now, and the row's own run is the
+    // attempt the cap cannot refuse; the rows that remain are the app's
+    // ordinary capped retries. The provider is made reachable before each
+    // press (a 429 leaves it cooling), so the CAP is the only thing in the
+    // way - otherwise a press could park on the cooldown clock instead.
     addModel()
     stubTransport(200)
     await drainTheBudget()
-    // Every model throttles, which is what drives these three down their
-    // fallback branch and creates the rows at all.
+    // Every model throttles, so each press's own attempt answers 429 and
+    // its row parks for the retry.
     stubTransport(429)
 
+    const before = wire
+    resetModelHealth()
     const verify = jobWithDoc()
     expect(await handler('documents:verify', verify.jobId, verify.documentId, 'cv')).toEqual({
       queued: true
     })
     expect(rowFor(verify.jobId)?.type).toBe('verify')
-    expect(rowFor(verify.jobId)?.userPresentAt).toBeTypeOf('number')
+    expect(rowFor(verify.jobId)?.manualQueued).toBe(true)
 
+    resetModelHealth()
     const regen = jobWithDoc()
     expect(
       await handler('documents:regenerateSection', regen.documentId, 'summary', regen.jobId)
     ).toEqual({ queued: true })
     expect(rowFor(regen.jobId)?.type).toBe('regenerate_section')
-    expect(rowFor(regen.jobId)?.userPresentAt).toBeTypeOf('number')
+    expect(rowFor(regen.jobId)?.manualQueued).toBe(true)
 
+    resetModelHealth()
     const tailor = jobWithDoc()
     expect(await handler('ai:tailor', { job_id: tailor.jobId, document_type: 'cv' })).toEqual({
       queued: true
     })
     expect(rowFor(tailor.jobId)?.type).toBe('generate_cv')
-    expect(rowFor(tailor.jobId)?.userPresentAt).toBeTypeOf('number')
+    expect(rowFor(tailor.jobId)?.manualQueued).toBe(true)
 
-    // The throttled calls above left the models cooling, which would park the
-    // whole pass without claiming anything. The provider has recovered; the
-    // BUDGET has not. Clearing the health in between is what isolates the cap
-    // as the only thing left in the way.
-    resetModelHealth()
-    const before = wire
-    await processQueue()
-    expect(wire, 'every one of the three rows must reach the provider').toBeGreaterThan(before)
+    // Each press spent its one ungated attempt on the provider before
+    // parking; the rows left are not cap refusals.
+    expect(wire).toBeGreaterThan(before)
     for (const j of [verify.jobId, regen.jobId, tailor.jobId]) {
       expectNotCapParked(rowFor(j), `job ${j}`)
     }
@@ -1177,6 +1182,13 @@ describe('the grant is durable, and only because a person made it', () => {
     const before = wire
     await processQueue()
     expect(wire, 'the press still reaches the provider after a restart').toBeGreaterThan(before)
+    // The press's own request left the model cooling, so the legacy row met
+    // the COOLDOWN in that pass rather than the budget. Give it the same
+    // clean picture the press had: the refusal that has to be measured here
+    // is the BUDGET, which is the one that says "no grant".
+    updateAIQueueItem(rowFor(legacy.jobId)!.id, { nextRetryAt: 0 })
+    resetModelHealth()
+    await processQueue()
     // The legacy row spent nothing and was granted nothing by the restart,
     // which is the entire point of absence.
     expect(rowFor(legacy.jobId)?.lastError ?? '').toMatch(/call cap/i)

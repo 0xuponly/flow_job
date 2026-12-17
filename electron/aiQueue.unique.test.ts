@@ -623,7 +623,9 @@ describe('retryQueueItem is unchanged', () => {
   it('returns the queue in pick order', () => {
     seedRow({ id: 1, type: 'verify', jobId: 1 })
     seedRow({ id: 2, type: 'score_fit', jobId: 2 })
-    expect(retryQueueItem(1).map((i) => i.id)).toEqual([2, 1])
+    // Retry arms the presence grant, and a row a person is waiting on
+    // outranks the background tiers - including score_fit.
+    expect(retryQueueItem(1).map((i) => i.id)).toEqual([1, 2])
   })
 
   it('revives a row that a manual re-add had promoted, without re-promoting it', () => {
