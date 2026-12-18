@@ -6,8 +6,7 @@ import {
   listJobs,
   listDocuments,
   isScoreFitSuppressed,
-  getDocumentAutoRegenAttempts,
-  bumpDocumentAutoRegenAttempts
+  getDocumentAutoRegenAttempts
 } from './database'
 import { enqueue } from './aiQueue'
 import { createLogger } from './logger'
@@ -288,10 +287,13 @@ if (jobDocWorkInFlight(queue, job.id, [unit.docType])) continue
  *
  *   - the job clears AUTO_REGEN_MIN_FIT with a REAL score (no score means
  *     "not assessed", which does not clear it);
- *   - the document has auto-regeneration budget left (AUTO_REGEN_MAX);
+ *   - the document has auto-regeneration budget left (AUTO_REGEN_MAX).
+ *     The sweep does not charge it: the review of the rebuilt document
+ *     charges one per failing round, and charging here too would spend two
+ *     for one round. A rebuilt document is re-scored (or its score
+ *     cleared), so the sweep stops on it either way;
  *   - the unit's `auto_queue_*` switch allows it - `enqueue` refuses
- *     otherwise, and a refused row must not spend budget, which is why the
- *     bump happens after the row really exists;
+ *     otherwise;
  *   - the job has no live queue row at all: the chain (or another
  *     producer) is already working on it, and this sweep must not add a
  *     second front.
@@ -330,7 +332,6 @@ function enqueueDocRepairs(job: Job, docs: Document[]): number {
       reviewFeedback: doc.verification_feedback ?? undefined
     })
     if (!row) continue
-    bumpDocumentAutoRegenAttempts(doc.id)
     enqueued++
   }
   return enqueued

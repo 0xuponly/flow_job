@@ -195,6 +195,9 @@ function defaultStore(): Store {
       // One-shot gate for the cooldown-poisoning repair. See
       // unpoisonCooldownFailedAIQueueItems.
       queue_cooldown_reset_v1: '',
+      // One-shot gate for the auto-regeneration budget reset. See
+      // resetDocumentAutoRegenBudgets.
+      auto_regen_budget_reset_v1: '',
       // 0 = the user has never pressed "Clear queue". Any other value is
       // the epoch ms of the last clear, paired with the job-id watermark
       // that says which jobs it covered; both are the durable tombstone
@@ -1627,6 +1630,33 @@ export function bumpDocumentAutoRegenAttempts(id: number): number | null {
   s.documents[idx] = { ...s.documents[idx], auto_regen_attempts: next }
   persistStore()
   return next
+}
+
+/**
+ * One-shot: give every document its auto-regeneration budget back.
+ *
+ * `auto_regen_attempts` is a lifetime counter, and most of the rounds it
+ * paid for were spent while the rebuild prompt carried neither the review's
+ * critique nor the rejected version - the model was regenerating blind. The
+ * prompt now carries both, so the budget is reset once to give those
+ * documents a fair five rounds against a reviewer they can actually answer.
+ *
+ * Gated by `auto_regen_budget_reset_v1`, so it runs once per store and a
+ * second launch touches nothing. Deliberately does NOT reset the counter on
+ * every launch: that would make AUTO_REGEN_MAX meaningless.
+ */
+export function resetDocumentAutoRegenBudgets(): { reset: number } {
+  const s = loadStore()
+  if (s.settings.auto_regen_budget_reset_v1 === '1') return { reset: 0 }
+  let reset = 0
+  s.documents = s.documents.map((d) => {
+    if ((d.auto_regen_attempts ?? 0) === 0) return d
+    reset++
+    return { ...d, auto_regen_attempts: 0 }
+  })
+  s.settings.auto_regen_budget_reset_v1 = '1'
+  persistStore()
+  return { reset }
 }
 
 // Recompute a job's status from its current documents. Called whenever

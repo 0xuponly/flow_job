@@ -1748,6 +1748,21 @@ function runDeferredStoreWork(): void {
   // side-effect of a fit score landing (maybeAutoEnqueueDocs in
   // fitScorer.ts), so a cleared queue lost the CV / cover-letter work
   // permanently — nothing walked the DOCUMENTS table to bring it back.
+  // One-shot: the auto-regeneration budget was largely spent before the
+  // rebuild prompt carried the review's critique and the rejected version.
+  // Give it back once so the feedback-aware rebuild gets a fair five
+  // rounds; gated, so a second launch is a no-op.
+  try {
+    const { reset } = db.resetDocumentAutoRegenBudgets()
+    if (reset > 0) {
+      log.startup.info(`Gave back the auto-regeneration budget on ${reset} document(s).`)
+    }
+  } catch (err) {
+    log.startup.warn(
+      'Auto-regeneration budget reset failed:',
+      err instanceof Error ? err.message : String(err)
+    )
+  }
   enqueueDocsBacklog()
   scheduleNextAutoScan()
   scheduleNextFitAutoScore()

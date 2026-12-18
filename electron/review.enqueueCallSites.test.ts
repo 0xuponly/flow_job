@@ -238,8 +238,8 @@ const INVENTORY: Record<string, { line: number; manual: boolean; present?: boole
     { line: 191, manual: false, why: 'session-start / post-scan fit-score re-seeder' }
   ],
   'electron/docsAutoQueue.ts': [
-    { line: 259, manual: false, why: 'documents backlog sweep — the app re-seeding a cleared queue' },
-    { line: 326, manual: false, why: 'documents backlog sweep — re-queueing the rebuild of a below-bar document, bounded by AUTO_REGEN_MAX' }
+    { line: 258, manual: false, why: 'documents backlog sweep — the app re-seeding a cleared queue' },
+    { line: 328, manual: false, why: 'documents backlog sweep — re-queueing the rebuild of a below-bar document, bounded by AUTO_REGEN_MAX' }
   ]
 }
 
@@ -1102,8 +1102,8 @@ it('agrees with the tree, producer for producer and fan-out included', () => {
       'electron/aiQueue.ts:1004',
       'electron/aiQueue.ts:1112',
       'electron/aiQueue.ts:908',
-      'electron/docsAutoQueue.ts:259',
-      'electron/docsAutoQueue.ts:326',
+      'electron/docsAutoQueue.ts:258',
+      'electron/docsAutoQueue.ts:328',
       'electron/fitAutoScore.ts:191',
       'electron/fitScorer.ts:136',
       'electron/main.ts:746',

@@ -680,7 +680,7 @@ describe('re-queues a rebuild for documents below the pass bar', () => {
     ])
   }
 
-  it('queues the rebuild with the stored feedback and charges the budget', () => {
+  it('queues the rebuild with the stored feedback, and charges no budget', () => {
     seedScored(55)
     expect(runDocsAutoQueueBacklog()).toBe(1)
     expect(mockedEnqueue).toHaveBeenCalledWith(
@@ -691,7 +691,9 @@ describe('re-queues a rebuild for documents below the pass bar', () => {
         reviewFeedback: 'thin on evidence'
       })
     )
-    expect(mockedBumpRegen).toHaveBeenCalledWith(10)
+    // The review of the rebuilt document charges the round; the sweep must
+    // not charge a second time for the same round.
+    expect(mockedBumpRegen).not.toHaveBeenCalled()
   })
 
   it('does the same on the startup / post-scan path', () => {
@@ -754,8 +756,6 @@ describe('re-queues a rebuild for documents below the pass bar', () => {
     expect(mockedEnqueue).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'generate_cv', documentId: 18 })
     )
-    expect(mockedBumpRegen).toHaveBeenCalledTimes(1)
-    expect(mockedBumpRegen).toHaveBeenCalledWith(18)
   })
 
   it('queues nothing while any row for the job is live', () => {

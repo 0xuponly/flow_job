@@ -370,6 +370,17 @@ export interface Settings {
    */
   queue_cooldown_reset_v1: string
   /**
+   * One-shot gate for `resetDocumentAutoRegenBudgets`: the repair for
+   * documents whose lifetime auto-regeneration budget was spent before
+   * the rebuild prompt carried the review's critique.
+   *
+   * A NEW flag rather than a reset of the counter at every launch, for
+   * the same reason the queue repairs have their own: it is the record
+   * that a given store got the reset, and re-arming it would refill the
+   * budget forever and make AUTO_REGEN_MAX meaningless.
+   */
+  auto_regen_budget_reset_v1: string
+  /**
    * Epoch ms of the user's last "Clear queue", 0 when never cleared.
    *
    * The durable half of the clear: the queue rows it deleted can be

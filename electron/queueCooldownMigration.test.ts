@@ -46,12 +46,16 @@ vi.mock('electron', () => ({
 import { PROVIDERS_COOLING_DOWN_MESSAGE } from './cooldownBlock'
 import {
   addAIQueueItem,
+  bumpDocumentAutoRegenAttempts,
   clearAIQueue,
+  createDocument,
   createJob,
   getAIQueue,
+  getDocumentAutoRegenAttempts,
   getQueueClearedAt,
   reloadStore,
   removeAIQueueItem,
+  resetDocumentAutoRegenBudgets,
   unpoisonCooldownFailedAIQueueItems,
   updateAIQueueItem,
   updateSettings
@@ -281,5 +285,27 @@ describe('unpoisonCooldownFailedAIQueueItems', () => {
       expect(row(id).attempts).toBe(0)
       expect(row(id).status).toBe('pending')
     }
+  })
+})
+
+// The auto-regeneration budget was mostly spent before the rebuild prompt
+// carried the review's critique. The one-shot gives it back - once.
+describe('resetDocumentAutoRegenBudgets', () => {
+  beforeEach(() => updateSettings({ auto_regen_budget_reset_v1: '' }))
+
+  it('gives a spent document its budget back, and only once', () => {
+    const job = createJob({ title: 'Budget job', company: 'Acme' }).job.id
+    const doc = createDocument('cv', 'CV', 'CONTENT', job)
+    bumpDocumentAutoRegenAttempts(doc.id)
+    bumpDocumentAutoRegenAttempts(doc.id)
+    expect(getDocumentAutoRegenAttempts(doc.id)).toBe(2)
+
+    resetDocumentAutoRegenBudgets()
+    expect(getDocumentAutoRegenAttempts(doc.id)).toBe(0)
+
+    // Gated: a second launch is a no-op, or the cap would be meaningless.
+    bumpDocumentAutoRegenAttempts(doc.id)
+    expect(resetDocumentAutoRegenBudgets().reset).toBe(0)
+    expect(getDocumentAutoRegenAttempts(doc.id)).toBe(1)
   })
 })
