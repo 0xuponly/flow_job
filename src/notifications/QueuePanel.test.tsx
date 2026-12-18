@@ -150,7 +150,7 @@ function clickShowFewer(): void {
 
 /**
  * Paging was one-way. A user who opened a 150-row queue and paged to the
- * end was left with 150 mounted rows, one Retry/Remove pair per row, and
+ * end was left with 150 mounted rows, one Retry/Remove icon pair per row, and
  * no control that could get them back: the reset effect only fires on a
  * change in queue length, and a queue that is not moving is exactly the
  * case where the user wants to collapse it. Recovering needed a remount

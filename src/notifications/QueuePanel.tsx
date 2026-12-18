@@ -3,6 +3,7 @@ import type { QueueItemView } from '../types'
 import { queueItemLabel, queueItemStatusText } from '../fitQueue'
 import { blockedBannerLines, queueRowStatusText } from '../queueBlocked'
 import type { AIQueueBlockedState } from '../queueBlocked'
+import RefreshIcon from '../components/RefreshIcon'
 
 /**
  * How many rows are mounted at once.
@@ -162,19 +163,40 @@ const QueueRow = memo(function QueueRow({
             <button
               type="button"
               className="btn btn-primary btn-sm"
+              aria-label="Retry"
+              title="Retry"
               disabled={busy}
               onClick={() => onRetry(item)}
             >
-              Retry
+              <RefreshIcon size={14} />
             </button>
           )}
           <button
             type="button"
             className="btn btn-secondary btn-sm"
+            aria-label="Remove"
+            title="Remove"
             disabled={busy}
             onClick={() => onRemove(item)}
           >
-            Remove
+            {/* Lucide-style "x". An icon rather than the word, but the
+                accessible name stays "Remove" (aria-label above), so the
+                button still reads as what it does to a screen reader and
+                to the role-based queries in the tests. */}
+            <svg
+              width={14}
+              height={14}
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={1.5}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M18 6 6 18" />
+              <path d="m6 6 12 12" />
+            </svg>
           </button>
         </div>
       </div>

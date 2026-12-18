@@ -204,7 +204,7 @@ function removeButtonFor(label: string): HTMLElement {
   )
   if (!row) throw new Error(`no row labelled ${label}`)
   const button = Array.from(row.querySelectorAll('button')).find(
-    (b) => b.textContent === 'Remove'
+    (b) => b.getAttribute('aria-label') === 'Remove'
   )
   if (!button) throw new Error(`row ${label} has no Remove button`)
   return button as HTMLElement

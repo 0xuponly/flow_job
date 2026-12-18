@@ -63,7 +63,8 @@ describe('Retry on a row the app left stranded', () => {
     // `processing` but no run in this session owns it.
     renderPanel([stranded()])
     expect(retryButton()).not.toBeNull()
-    expect(retryButton()!.textContent).toBe('Retry')
+    // Icon-only: the accessible name is what still says "Retry".
+    expect(retryButton()!.getAttribute('aria-label')).toBe('Retry')
   })
 
   it('does NOT offer Retry on a row that is legitimately running', () => {
