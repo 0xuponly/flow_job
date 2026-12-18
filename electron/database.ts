@@ -186,6 +186,7 @@ function defaultStore(): Store {
       title_casing_normalized_v2: '',
       statuses_recomputed: '',
       statuses_manual_v2: '',
+      statuses_docs_v3: '',
       queue_dedup_v1: '',
       // Second run of the same repair, for the duplicate class the v1
       // guard could not see: `enqueue` did not match `failed` rows, so
@@ -1663,12 +1664,13 @@ export function resetDocumentAutoRegenBudgets(): { reset: number } {
 // documents are added, updated, deleted, or their verification score
 // changes. Single source of truth for the doc-derived status transitions.
 //
-// Rule (manual-status model):
+// Rule (see docStatus.ts for the full statement):
 //   - Doc verification never sets 'ready'. 'ready' is a USER decision:
 //     the user reviewed the generated documents and moved the job
-//     forward (Pipeline drag / JobDetail status select). Documents only
-//     ever drive 'sourced' (no/partial docs) or 'reviewing' (both docs
-//     exist, however they scored).
+//     forward (Pipeline drag / JobDetail status select).
+//   - Documents drive 'sourced' (nothing generated), 'tailoring' (docs
+//     exist but the newest CV and cover letter have not BOTH scored at
+//     least PASSING_REVIEW_SCORE) and 'reviewing' (both passed).
 //   - Never overwrite a status the user has moved past the doc pipeline
 //     (applied, interviewing, offer, rejected, withdrawn) — and never
 //     overwrite 'ready' either: once the user promoted the job there,
@@ -1696,12 +1698,21 @@ export function recomputeJobStatusFromDocs(jobId: number): JobStatus | null {
   // column is the actual marker, and the store may hold a base row that
   // predates the null-job_id convention.
   const docs = s.documents.filter((d) => d.job_id === jobId && d.is_base !== 1)
+  // The NEWEST row per type is the one the user sees and the one a rebuild
+  // works on (a regenerated document is a new row; `listDocuments` orders
+  // by updated_at too). An older row's passing score must not speak for a
+  // fresh, unscored rebuild.
+  const newest = (type: Document['type']): Document | undefined =>
+    docs
+      .filter((d) => d.type === type)
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at) || b.id - a.id)[0]
+  const cv = newest('cv')
+  const cl = newest('cover_letter')
   const next = nextStatusFromDocs(current, {
-    hasCv: docs.some((d) => d.type === 'cv'),
-    hasCl: docs.some((d) => d.type === 'cover_letter'),
-    // Verification scores no longer drive status; passed for shape only.
-    cvVerified: (docs.find((d) => d.type === 'cv')?.verification_score ?? 0) >= 70,
-    clVerified: (docs.find((d) => d.type === 'cover_letter')?.verification_score ?? 0) >= 70
+    hasCv: cv !== undefined,
+    hasCl: cl !== undefined,
+    cvScore: cv?.verification_score ?? null,
+    clScore: cl?.verification_score ?? null
   })
   if (next === null) return current
 
@@ -2677,13 +2688,16 @@ export function recomputeAllJobStatuses(): { updated: number; total: number } {
     const next = recomputeJobStatusFromDocs(j.id)
     if (next && next !== prev) updated++
   }
+  // The legacy flag stays for stores that already carry it; v3 is the
+  // gate the launch path checks now (score-aware rule, see docStatus.ts).
   s.settings.statuses_recomputed = '1'
+  s.settings.statuses_docs_v3 = '1'
   persistStore()
   return { updated, total: s.jobs.length }
 }
 
-export function hasStatusesRecomputed(): boolean {
-  return loadStore().settings.statuses_recomputed === '1'
+export function hasStatusesDocsV3(): boolean {
+  return loadStore().settings.statuses_docs_v3 === '1'
 }
 
 /**

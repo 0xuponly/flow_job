@@ -68,6 +68,7 @@ import {
   getJob,
   listJobDocuments,
   reloadStore,
+  updateDocumentVerification,
   updateJob,
   updateSettings
 } from './database'
@@ -310,12 +311,11 @@ describe('R2: a trigger-generated document recomputes the job doc-derived status
     expect(getJob(job.id)!.status).toBe('reviewing')
   })
 
-  it('the per-unit recompute is correct at ONE document: a CV alone stays Sourced', async () => {
+  it('the per-unit recompute is correct at ONE document: a CV alone is Tailoring', async () => {
     // The recompute is not "promote when a generation happened" — it is the
-    // shared doc-derived rule, so it must also decline. Without the
-    // recompute at all this test passes for the wrong reason, which is why
-    // the next test drives the same lane with the documents that DO make it
-    // a promotion.
+    // shared doc-derived rule, so it must also decline. One reviewed document
+    // is not a pair: the job waits in Tailoring, not Reviewing, until the
+    // cover letter has cleared the bar too.
     provider()
     const job = eligibleJob()
     addAIQueueItem({ type: 'generate_cv', jobId: job.id })
@@ -323,7 +323,7 @@ describe('R2: a trigger-generated document recomputes the job doc-derived status
 
     expect(docsOf(job.id, 'cv')).toHaveLength(1)
     expect(docsOf(job.id, 'cover_letter')).toHaveLength(0)
-    expect(getJob(job.id)!.status).toBe('sourced')
+    expect(getJob(job.id)!.status).toBe('tailoring')
   })
 
   it('a job whose CV already exists is promoted by the trigger-generated COVER LETTER', async () => {
@@ -332,11 +332,14 @@ describe('R2: a trigger-generated document recomputes the job doc-derived status
     // of the per-unit case rather than out of a both-documents unit.
     provider()
     const job = eligibleJob()
-    createDocument('cv', 'CV', CV_BODY, job.id)
+    const cv = createDocument('cv', 'CV', CV_BODY, job.id)
     expect(getJob(job.id)!.status).toBe('sourced')
 
     expect(maybeAutoEnqueueDocs(job.id)).toBe(true)
     expect(typeList(job.id)).toEqual(['generate_cover_letter'])
+    // The CV must itself clear the bar for the pair to become Reviewing.
+    // Scored after the enqueue so the trigger still sees the missing unit.
+    updateDocumentVerification(cv.id, 96, 'ok')
     await pump()
 
     expect(docsOf(job.id, 'cover_letter')).toHaveLength(1)

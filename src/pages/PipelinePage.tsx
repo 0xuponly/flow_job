@@ -4,6 +4,7 @@ import type { Job, JobStatus } from '../types'
 
 const COLUMNS: { status: JobStatus; label: string }[] = [
   { status: 'sourced', label: 'Sourced' },
+  { status: 'tailoring', label: 'Tailoring' },
   { status: 'reviewing', label: 'Reviewing' },
   { status: 'ready', label: 'Ready' },
   { status: 'applied', label: 'Applied' },

@@ -931,6 +931,13 @@ async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
           }
           const result = await verifyDocumentContent(item.jobId, item.documentId, doc.type, opts)
           removeAIQueueItem(item.id)
+          // The review just wrote the document's score, and the score is
+          // half of the doc-derived status rule (docStatus.ts): a document
+          // that clears the bar can move its job from Tailoring to
+          // Reviewing, and a failing one holds it in Tailoring. Without
+          // this the status only refreshed on the NEXT generation, so a
+          // job sat in Tailoring with both documents already reviewed.
+          if (result.kind === 'review') recomputeJobStatusFromDocs(item.jobId)
           // Not announced when it failed: the regen loop below owns that.
           if (result.kind === 'review' && result.score >= PASSING_REVIEW_SCORE) {
             await recordQueueCompletion(item, `score ${result.score}`)

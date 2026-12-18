@@ -341,9 +341,13 @@ export interface Settings {
   // One-shot gates for status migrations. 'statuses_recomputed' backfilled
   // the original doc-derived rule; 'statuses_manual_v2' demotes jobs that
   // the old rule auto-promoted to 'ready' on verification (now a
-  // user-only status).
+  // user-only status). 'statuses_docs_v3' re-runs the backfill under the
+  // score-aware rule (both documents must clear PASSING_REVIEW_SCORE before
+  // a job is 'reviewing') - a new flag because the first backfill already
+  // ran and re-arming its gate would re-run it on every launch.
   statuses_recomputed: string
   statuses_manual_v2: string
+  statuses_docs_v3: string
   // Gating flag for the queue-duplicate repair (see dedupeAIQueueItems).
   queue_dedup_v1: string
   /**

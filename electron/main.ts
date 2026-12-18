@@ -1981,10 +1981,11 @@ function runDeferredStoreWork(): void {
   }
 
   // One-shot: recompute every job's status from its current documents the
-  // first time the app loads after the doc-derived status rule landed. This
-  // backfills statuses that drifted while the recompute was per-handler
-  // only. Idempotent — gated by a flag.
-  if (!db.hasStatusesRecomputed() && db.listJobs().length > 0) {
+  // first time the app loads under the score-aware doc rule (both documents
+  // must clear the review bar before a job is 'reviewing'). This backfills
+  // statuses that drifted while the recompute was per-handler only.
+  // Idempotent — gated by a flag.
+  if (!db.hasStatusesDocsV3() && db.listJobs().length > 0) {
     try {
       const result = db.recomputeAllJobStatuses()
       if (result.updated > 0) {

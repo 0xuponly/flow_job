@@ -208,10 +208,10 @@ const INVENTORY: Record<string, { line: number; manual: boolean; present?: boole
   ],
   'electron/aiQueue.ts': [
     { line: 908, manual: false, why: 'processor: generation finished, chain the review' },
-    { line: 1004, manual: false, why: 'processor: review failed, auto-regenerate the document' },
-    { line: 1112, manual: false, why: 'processor: tailor_job_docs finished, review each new document' },
+    { line: 1011, manual: false, why: 'processor: review failed, auto-regenerate the document' },
+    { line: 1119, manual: false, why: 'processor: tailor_job_docs finished, review each new document' },
     {
-      line: 1145,
+      line: 1152,
       manual: true,
       why:
         "processor: a lane tailor_job_docs' provider REFUSED, so the missing " +
@@ -226,7 +226,7 @@ const INVENTORY: Record<string, { line: number; manual: boolean; present?: boole
         'it can enqueue anything, so there is nothing here to inherit.'
     },
     {
-      line: 1147,
+      line: 1154,
       manual: true,
       why: 'the same handoff for the cover-letter half'
     }
@@ -1099,8 +1099,8 @@ it('agrees with the tree, producer for producer and fan-out included', () => {
     // and from the comment.
     const automatic = callSites().filter((c) => !c.manual)
     expect(automatic.map((c) => `${c.where}:${c.line}`).sort()).toEqual([
-      'electron/aiQueue.ts:1004',
-      'electron/aiQueue.ts:1112',
+      'electron/aiQueue.ts:1011',
+      'electron/aiQueue.ts:1119',
       'electron/aiQueue.ts:908',
       'electron/docsAutoQueue.ts:258',
       'electron/docsAutoQueue.ts:328',

@@ -1242,17 +1242,21 @@ describe('5. the five previously-fixed defects are still fixed', () => {
     // from the shared waiting predicate: the import and the documented
     // `pausedCapRows` sit above every one of these sites. Same cross-check,
     // same answer — no call site added, removed or reclassified.
+    //
+    // And once more (+7) when the verify case began recomputing the
+    // doc-derived status after a review: those lines sit above every site
+    // below it. Still the same set of call sites.
     expect(rows.filter((r) => r.manual).map((r) => `${r.where}:${r.line}`).sort()).toEqual([
-      'electron/aiQueue.ts:1145',
-      'electron/aiQueue.ts:1147',
+      'electron/aiQueue.ts:1152',
+      'electron/aiQueue.ts:1154',
       'electron/main.ts:1025',
       'electron/main.ts:723',
       'electron/main.ts:764',
       'electron/main.ts:974'
     ])
     expect(rows.filter((r) => !r.manual).map((r) => `${r.where}:${r.line}`).sort()).toEqual([
-      'electron/aiQueue.ts:1004',
-      'electron/aiQueue.ts:1112',
+      'electron/aiQueue.ts:1011',
+      'electron/aiQueue.ts:1119',
       'electron/aiQueue.ts:908',
       'electron/docsAutoQueue.ts:258',
       'electron/docsAutoQueue.ts:328',

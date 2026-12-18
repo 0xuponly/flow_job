@@ -29,9 +29,10 @@ vi.mock('electron', () => ({
 // Load the database AFTER the electron override above is in place.
 import { existsSync, unlinkSync, mkdirSync, readFileSync } from 'fs'
 import { join } from 'path'
-import { createJob, updateJob, getJob, listJobs, reloadStore, flushStore, getSettings, updateSettings, resetSettings, addAIQueueItem, updateAIQueueItem, getAIQueue, clearAIQueue, dedupeAIQueueItems, createDocument, deleteDocument, listJobDocuments, bumpDocumentAutoRegenAttempts, getDocumentAutoRegenAttempts, recomputeJobStatusFromDocs, migrateLinkedInCompanyLocationV1, migrateFabricatedScoresV1 } from './database'
+import { createJob, updateJob, getJob, listJobs, reloadStore, flushStore, getSettings, updateSettings, resetSettings, addAIQueueItem, updateAIQueueItem, getAIQueue, clearAIQueue, dedupeAIQueueItems, createDocument, deleteDocument, listJobDocuments, bumpDocumentAutoRegenAttempts, getDocumentAutoRegenAttempts, recomputeJobStatusFromDocs, updateDocumentVerification, migrateLinkedInCompanyLocationV1, migrateFabricatedScoresV1 } from './database'
 import { DEFAULT_SCAN_MIN_MATCH } from './jobSearch'
 import { DEFAULT_EFFORT_DEFAULTS } from '../src/reasoningEffort'
+import { PASSING_REVIEW_SCORE } from './types'
 import type { CreateJobInput } from './types'
 
 const baseInput: CreateJobInput = {
@@ -530,25 +531,57 @@ describe('recomputeJobStatusFromDocs does not count a base CV as generated', () 
     expect(getJob(job.id)!.status).toBe('sourced')
   })
 
-  it('still reaches reviewing when both documents are generated', () => {
+  it('still counts generated documents: the pair reaches tailoring, not sourced', () => {
     // The other half: the filter must not be so broad that a job whose
-    // docs really were generated can never leave 'sourced'.
+    // docs really were generated can never leave 'sourced'. Unscored is
+    // below the review bar, so the derived status is 'tailoring'.
     const job = seedJob()
     createDocument('cv', 'Tailored CV', 'x', job.id)
     createDocument('cover_letter', 'Tailored CL', 'x', job.id)
+    expect(recomputeJobStatusFromDocs(job.id)).toBe('tailoring')
+    expect(getJob(job.id)!.status).toBe('tailoring')
+  })
+
+  it('reaches reviewing once both generated documents clear the review bar', () => {
+    const job = seedJob()
+    const cv = createDocument('cv', 'Tailored CV', 'x', job.id)
+    const cl = createDocument('cover_letter', 'Tailored CL', 'x', job.id)
+    updateDocumentVerification(cv.id, PASSING_REVIEW_SCORE, 'ok')
+    updateDocumentVerification(cl.id, PASSING_REVIEW_SCORE, 'ok')
     expect(recomputeJobStatusFromDocs(job.id)).toBe('reviewing')
     expect(getJob(job.id)!.status).toBe('reviewing')
   })
 
-  it('demotes back to sourced when the generated CV is deleted and only the base remains', () => {
+  it('reads the NEWEST document of each type, so a stale passing score cannot mask a rebuild', () => {
     const job = seedJob()
-    createDocument('cv', 'Base CV', 'MASTER', job.id, true)
+    const oldCv = createDocument('cv', 'Old CV', 'x', job.id)
+    const cl = createDocument('cover_letter', 'CL', 'x', job.id)
+    updateDocumentVerification(oldCv.id, 95, 'ok')
+    updateDocumentVerification(cl.id, 95, 'ok')
+    expect(recomputeJobStatusFromDocs(job.id)).toBe('reviewing')
+
+    // A regenerated CV is a new, unscored row. The old row's 95 must not
+    // speak for it.
+    createDocument('cv', 'Rebuilt CV', 'x', job.id)
+    expect(recomputeJobStatusFromDocs(job.id)).toBe('tailoring')
+    expect(getJob(job.id)!.status).toBe('tailoring')
+  })
+
+  it('never lets a base CV stand in for a generated one, even scored', () => {
+    const job = seedJob()
+    const base = createDocument('cv', 'Base CV', 'MASTER', job.id, true)
     const cv = createDocument('cv', 'Tailored CV', 'x', job.id)
-    createDocument('cover_letter', 'Tailored CL', 'x', job.id)
+    const cl = createDocument('cover_letter', 'Tailored CL', 'x', job.id)
+    updateDocumentVerification(base.id, 95, 'ok')
+    updateDocumentVerification(cv.id, 95, 'ok')
+    updateDocumentVerification(cl.id, 95, 'ok')
     expect(recomputeJobStatusFromDocs(job.id)).toBe('reviewing')
     deleteDocument(cv.id)
-    expect(recomputeJobStatusFromDocs(job.id)).toBe('sourced')
-    expect(getJob(job.id)!.status).toBe('sourced')
+    // The master CV is scored and the cover letter passes, so if the base
+    // row counted the job would still read 'reviewing'. It must not: the
+    // generated CV is gone, so the pair is incomplete ('tailoring').
+    expect(recomputeJobStatusFromDocs(job.id)).toBe('tailoring')
+    expect(getJob(job.id)!.status).toBe('tailoring')
   })
 })
 

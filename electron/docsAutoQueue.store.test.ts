@@ -71,7 +71,7 @@ import {
   cancelFitAutoScore,
   getFitAutoScoreState
 } from './fitAutoScore'
-import { AUTO_REVIVE_COOLDOWN_MS, AUTO_REVIVE_MAX } from './types'
+import { AUTO_REVIVE_COOLDOWN_MS, AUTO_REVIVE_MAX, PASSING_REVIEW_SCORE } from './types'
 import type { AIQueueItem, CreateJobInput } from './types'
 
 const HOUR_MS = 60 * 60 * 1000
@@ -281,20 +281,26 @@ describe('the base CV never satisfies the sweep or the status rule', () => {
     expect(getJob(job.id)!.status).toBe('sourced')
   })
 
-  it('the status path: a base CV plus a generated cover letter stays sourced', () => {
+  it('the status path: a base CV plus a generated cover letter is only Tailoring', () => {
+    // Both rows are scored at the bar. If the master CV counted as "has a
+    // CV" the pair would read as fully reviewed ('reviewing'); it must not,
+    // so the job is still waiting on a generated CV ('tailoring').
     const job = eligibleJob()
-    createDocument('cv', 'Base CV', 'MASTER', job.id, true)
-    createDocument('cover_letter', 'Tailored CL', 'x', job.id)
-    expect(recomputeJobStatusFromDocs(job.id)).toBe('sourced')
+    const base = createDocument('cv', 'Base CV', 'MASTER', job.id, true)
+    const cl = createDocument('cover_letter', 'Tailored CL', 'x', job.id)
+    updateDocumentVerification(base.id, PASSING_REVIEW_SCORE, 'ok')
+    updateDocumentVerification(cl.id, PASSING_REVIEW_SCORE, 'ok')
+    expect(recomputeJobStatusFromDocs(job.id)).toBe('tailoring')
   })
 
-  it('the status path: a genuinely generated pair still reaches reviewing', () => {
+  it('the status path: a genuinely generated pair reaches tailoring (unscored)', () => {
     // The other half, so the is_base filter cannot be "fixed" by
     // excluding too much: a job with real documents must still progress.
+    // Neither has been reviewed yet, so it is Tailoring, not Reviewing.
     const job = eligibleJob()
     createDocument('cv', 'Tailored CV', 'x', job.id)
     createDocument('cover_letter', 'Tailored CL', 'x', job.id)
-    expect(recomputeJobStatusFromDocs(job.id)).toBe('reviewing')
+    expect(recomputeJobStatusFromDocs(job.id)).toBe('tailoring')
   })
 
   it('each of the four document combinations queues exactly the missing unit', () => {
