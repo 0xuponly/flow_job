@@ -291,9 +291,10 @@ interface RollupProps {
 function RollupRow({ rollup, now, jobScores, onDismiss, onDismissGroup }: RollupProps) {
   const [expanded, setExpanded] = useState(false)
   const jobCount = rollup.groups.length
-  // The badge counts JOBS here, not occurrences: a rollup groups postings,
-  // and the per-job lines inside already carry their own occurrence
-  // counts. One number per layer, each counting what that layer holds.
+  // The badge counts STACKS here, not occurrences: a rollup groups
+  // postings, and the per-task lines inside already carry their own
+  // occurrence counts. One number per layer, each counting what that layer
+  // holds.
   const countLabel = groupCountLabel(jobCount)
   const allIds = rollup.groups.flatMap((g) => g.occurrences.map((r) => r.id))
 
@@ -316,14 +317,14 @@ function RollupRow({ rollup, now, jobScores, onDismiss, onDismissGroup }: Rollup
         <div style={{ flex: 1 }}>
           <div style={{ fontSize: 14, color: 'var(--text)' }}>{rollup.message}</div>
           <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
-            {jobCount} job{jobCount === 1 ? '' : 's'} · {rollup.count} notification
+            {jobCount} task{jobCount === 1 ? '' : 's'} · {rollup.count} notification
             {rollup.count === 1 ? '' : 's'} · {formatRelative(rollup.latestAt, now)}
           </div>
         </div>
         {countLabel && (
           <span
             data-testid="notif-rollup-count"
-            aria-label={`${jobCount} jobs`}
+            aria-label={`${jobCount} task${jobCount === 1 ? '' : 's'}`}
             style={{
               fontSize: 12,
               fontWeight: 600,

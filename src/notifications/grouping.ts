@@ -111,7 +111,7 @@ export function groupCountLabel(count: number): string | null {
 
 /**
  * One layer above the groups: every per-job completion stack under a
- * single line ("Job finished" / "Jobs finished").
+ * single line ("Task finished" / "Tasks finished").
  *
  * The nesting is deliberately shallow - a rollup holds groups, a group
  * holds occurrences - because that is the whole depth the centre has. A
@@ -119,7 +119,7 @@ export function groupCountLabel(count: number): string | null {
  */
 export interface NotificationRollup {
   key: string
-  /** The title: "Job finished" for one job, "Jobs finished" for several. */
+  /** The title: "Task finished" for one job's stack, "Tasks finished" for several. */
   message: string
   /** The per-job groups inside, newest first. Never empty. */
   groups: NotificationGroup[]
@@ -155,7 +155,7 @@ export type NotificationEntry =
  * The fallback is therefore "render the groups as usual", never a guess.
  */
 const ROLLUP_TITLES: Record<string, (jobCount: number) => string> = {
-  'success|ai|jobs': (jobCount) => (jobCount === 1 ? 'Job finished' : 'Jobs finished')
+  'success|ai|jobs': (jobCount) => (jobCount === 1 ? 'Task finished' : 'Tasks finished')
 }
 
 function entryLatest(entry: NotificationEntry): number {

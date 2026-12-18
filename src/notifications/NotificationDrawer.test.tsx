@@ -794,26 +794,26 @@ describe('job completion rollup', () => {
     })
   }
 
-  it('shows one Jobs finished line, and the job stacks only after expanding it', async () => {
+  it('shows one Tasks finished line, and the job stacks only after expanding it', async () => {
     mockApi.notificationsList.mockResolvedValue({ rows: [
       completion(1, 7, 'Staff Engineer - Acme', 1),
       completion(2, 8, 'Designer - Globex', 2),
     ]})
     await openDrawer()
 
-    expect(await screen.findByText('Jobs finished')).toBeInTheDocument()
+    expect(await screen.findByText('Tasks finished')).toBeInTheDocument()
     // The per-job lines are inside the rollup, not on the top-level list.
     expect(screen.queryByText('Staff Engineer - Acme')).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByText('Jobs finished'))
+    fireEvent.click(screen.getByText('Tasks finished'))
     expect(await screen.findByText('Staff Engineer - Acme')).toBeInTheDocument()
     expect(screen.getByText('Designer - Globex')).toBeInTheDocument()
   })
 
-  it('says Job finished when the rollup holds one job', async () => {
+  it('says Task finished when the rollup holds one job', async () => {
     mockApi.notificationsList.mockResolvedValue({ rows: [completion(1, 7, 'Staff Engineer - Acme', 1)] })
     await openDrawer()
-    expect(await screen.findByText('Job finished')).toBeInTheDocument()
+    expect(await screen.findByText('Task finished')).toBeInTheDocument()
   })
 
   it('dismissing the rollup dismisses every occurrence inside it', async () => {

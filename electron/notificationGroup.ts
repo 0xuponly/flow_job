@@ -211,7 +211,7 @@ export function completionGroupKey(jobId: number): string {
 
 /**
  * The rollup every completion stack hangs under: one outer line in the
- * drawer, titled "Job finished" or "Jobs finished", holding the per-job
+ * drawer, titled "Task finished" or "Tasks finished", holding the per-job
  * stacks.
  *
  * Stored on each row as `parent_group_key` rather than re-derived by the

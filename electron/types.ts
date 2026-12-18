@@ -945,7 +945,7 @@ export interface NotificationRow {
    * The group this row rolls up into, when the centre nests one layer
    * above `group_key` - today, every job's completion stack hangs under
    * `COMPLETION_ROLLUP_KEY` (electron/notificationGroup.ts), so the drawer
-   * can show one "Jobs finished" line above the per-job ones.
+   * can show one "Tasks finished" line above the per-job ones.
    *
    * Optional, and absent means "no parent": most notifications are a
    * single row and have nothing to roll up with. Written at insert time

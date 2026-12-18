@@ -168,7 +168,7 @@ describe('rollupNotifications', () => {
     })
   }
 
-  it('folds every job stack into one line and says Jobs finished', () => {
+  it('folds every job stack into one line and says Tasks finished', () => {
     const entries = rollupNotifications(
       groupNotifications([
         completion(1, JOB_A, 100),
@@ -180,19 +180,19 @@ describe('rollupNotifications', () => {
     expect(entries).toHaveLength(1)
     expect(entries[0].kind).toBe('rollup')
     if (entries[0].kind !== 'rollup') throw new Error('expected a rollup')
-    expect(entries[0].rollup.message).toBe('Jobs finished')
+    expect(entries[0].rollup.message).toBe('Tasks finished')
     expect(entries[0].rollup.groups.map((g) => g.key).sort()).toEqual([JOB_A, JOB_B])
     // The count is every occurrence inside, which is what the × dismisses.
     expect(entries[0].rollup.count).toBe(3)
   })
 
-  it('says Job finished for a single job, however many completions it has', () => {
+  it('says Task finished for a single job, however many completions it has', () => {
     const entries = rollupNotifications(
       groupNotifications([completion(1, JOB_A, 100), completion(2, JOB_A, 200)])
     )
     expect(entries[0].kind).toBe('rollup')
     if (entries[0].kind !== 'rollup') throw new Error('expected a rollup')
-    expect(entries[0].rollup.message).toBe('Job finished')
+    expect(entries[0].rollup.message).toBe('Task finished')
   })
 
   it('leaves a group with no parent at the top level', () => {

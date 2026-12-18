@@ -2896,7 +2896,7 @@ async function recordQueueCompletion(item: AIQueueItem, detail?: string): Promis
       // The stack: one group per posting, whatever kind of work finished.
       group_key: completionGroupKey(item.jobId),
       // ...and every posting's stack rolls up under one outer line, so a
-      // night of queue work is "Jobs finished" first, one line per job
+      // night of queue work is "Tasks finished" first, one line per job
       // second, and each completion third.
       parent_group_key: COMPLETION_ROLLUP_KEY,
       job: {
