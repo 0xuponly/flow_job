@@ -535,6 +535,23 @@ function pickOrder(items: AIQueueItem[]): AIQueueItem[] {
   })
 }
 
+/**
+ * One line in the AI log when the auto-regeneration loop declines to run.
+ *
+ * The loop is silent by design - the document keeps its sub-80 score as the
+ * "needs a human" flag - so "why was this not rebuilt?" was answerable only
+ * by reading the store. This says which gate stopped it.
+ */
+function logAutoRegenSkipped(item: AIQueueItem, reason: string): void {
+  try {
+    log.ai.info(
+      `aiQueue: auto-regeneration skipped for document ${item.documentId} (job ${item.jobId}): ${reason}`
+    )
+  } catch {
+    /* logging must never break the queue */
+  }
+}
+
 async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
   // Every request this function makes is the app's own — with one exception,
   // and the exception is the entire subject of this block.
@@ -936,7 +953,17 @@ async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
             // pressing Tailor or Regenerate is never gated - this is
             // the queue deciding on its own.
             const job = getJob(item.jobId)
-            if (!job || job.score == null || job.score * 100 < AUTO_REGEN_MIN_FIT) return
+            if (!job || job.score == null || job.score * 100 < AUTO_REGEN_MIN_FIT) {
+              logAutoRegenSkipped(
+                item,
+                !job
+                  ? 'job no longer exists'
+                  : job.score == null
+                    ? `no fit score (needs >= ${AUTO_REGEN_MIN_FIT}%)`
+                    : `fit ${(job.score * 100).toFixed(1)}% is below ${AUTO_REGEN_MIN_FIT}%`
+              )
+              return
+            }
             // The counter is read and bumped on the document the
             // review just ran against. That is also the document the
             // regeneration below REPLACES IN PLACE, so the budget
@@ -952,6 +979,7 @@ async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
               // sub-80 verification_score, which is already what the
               // user sees, so it is flagged for manual attention
               // without needing a separate flag column.
+              logAutoRegenSkipped(item, `budget spent (${attemptsSoFar}/${AUTO_REGEN_MAX})`)
               return
             }
             const next = bumpDocumentAutoRegenAttempts(item.documentId)
@@ -960,11 +988,21 @@ async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
             // there is no document left to rebuild — so the loop ends
             // here. Reading that as 0 (fresh budget) queued a generation
             // item for a deleted row, which then re-reviewed it.
-            if (next === null) return
-            if (next > AUTO_REGEN_MAX) return
-            if (epoch !== clearEpoch) return
+            if (next === null) {
+              logAutoRegenSkipped(item, 'document was deleted')
+              return
+            }
+            if (next > AUTO_REGEN_MAX) {
+              logAutoRegenSkipped(item, `budget spent (${next}/${AUTO_REGEN_MAX})`)
+              return
+            }
+            if (epoch !== clearEpoch) {
+              logAutoRegenSkipped(item, 'queue was cleared')
+              return
+            }
+            const rebuildType = doc.type === 'cv' ? 'generate_cv' : 'generate_cover_letter'
             enqueue({
-              type: doc.type === 'cv' ? 'generate_cv' : 'generate_cover_letter',
+              type: rebuildType,
               jobId: item.jobId,
               // The document to rebuild, not just the job: the
               // replacement has to BE this document for the loop to
@@ -976,6 +1014,9 @@ async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
               // caused it.
               reviewFeedback: result.feedback
             })
+            if (!getAIQueue().some((q) => q.type === rebuildType && q.jobId === item.jobId && q.documentId === item.documentId)) {
+              logAutoRegenSkipped(item, 'the auto-queue switch refused the rebuild')
+            }
           }
           break
         }

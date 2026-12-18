@@ -207,11 +207,11 @@ const INVENTORY: Record<string, { line: number; manual: boolean; present?: boole
     { line: 1025, manual: true, present: true, why: 'tailor:quickApply — Quick Apply, which has NO direct call at all' }
   ],
   'electron/aiQueue.ts': [
-    { line: 891, manual: false, why: 'processor: generation finished, chain the review' },
-    { line: 966, manual: false, why: 'processor: review failed, auto-regenerate the document' },
-    { line: 1071, manual: false, why: 'processor: tailor_job_docs finished, review each new document' },
+    { line: 908, manual: false, why: 'processor: generation finished, chain the review' },
+    { line: 1004, manual: false, why: 'processor: review failed, auto-regenerate the document' },
+    { line: 1112, manual: false, why: 'processor: tailor_job_docs finished, review each new document' },
     {
-      line: 1104,
+      line: 1145,
       manual: true,
       why:
         "processor: a lane tailor_job_docs' provider REFUSED, so the missing " +
@@ -226,7 +226,7 @@ const INVENTORY: Record<string, { line: number; manual: boolean; present?: boole
         'it can enqueue anything, so there is nothing here to inherit.'
     },
     {
-      line: 1106,
+      line: 1147,
       manual: true,
       why: 'the same handoff for the cover-letter half'
     }
@@ -1098,9 +1098,9 @@ it('agrees with the tree, producer for producer and fan-out included', () => {
     // and from the comment.
     const automatic = callSites().filter((c) => !c.manual)
     expect(automatic.map((c) => `${c.where}:${c.line}`).sort()).toEqual([
-      'electron/aiQueue.ts:1071',
-      'electron/aiQueue.ts:891',
-      'electron/aiQueue.ts:966',
+      'electron/aiQueue.ts:1004',
+      'electron/aiQueue.ts:1112',
+      'electron/aiQueue.ts:908',
       'electron/docsAutoQueue.ts:253',
       'electron/fitAutoScore.ts:191',
       'electron/fitScorer.ts:136',
