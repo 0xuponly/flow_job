@@ -5,7 +5,9 @@ import {
   updateAIQueueItem,
   listJobs,
   listDocuments,
-  isScoreFitSuppressed
+  isScoreFitSuppressed,
+  getDocumentAutoRegenAttempts,
+  bumpDocumentAutoRegenAttempts
 } from './database'
 import { enqueue } from './aiQueue'
 import { createLogger } from './logger'
@@ -18,7 +20,8 @@ import {
   planDocUnit,
   revivePatchForAutomatic
 } from './docAutoQueue'
-import type { Settings } from './types'
+import { AUTO_REGEN_MAX, AUTO_REGEN_MIN_FIT, PASSING_REVIEW_SCORE } from './types'
+import type { AIQueueItem, Document, Job, Settings } from './types'
 import type { AutoQueueFlags } from './docAutoQueue'
 
 const log = createLogger('tailor')
@@ -179,6 +182,9 @@ export function runDocsAutoQueueBacklog(): number {
       }
       enqueued++
     }
+    // The repair half: a document that exists but sits below the bar is
+    // not "missing", so the units above never ask for it again.
+    enqueued += enqueueDocRepairs(job, docs)
   }
 
   return enqueued
@@ -260,8 +266,73 @@ if (jobDocWorkInFlight(queue, job.id, [unit.docType])) continue
       updateAIQueueItem(plan.revive.id, revivePatchForAutomatic(plan.revive, now))
       enqueued++
     }
+    // The repair half, shared with the periodic sweep above.
+    enqueued += enqueueDocRepairs(job, docs)
   }
 
+  return enqueued
+}
+
+/**
+ * Queue a rebuild of every generated document that sits below the review
+ * pass bar.
+ *
+ * The units above only produce documents a job does NOT have. A document
+ * that exists but scored below PASSING_REVIEW_SCORE is not missing, so no
+ * unit ever asks for it again - and the review->regenerate chain that would
+ * have rebuilt it runs once, at review time, and is then gone. When it
+ * breaks (the budget, a switch, an inline review, a failed rebuild) the
+ * document sits below the bar for good, and a restart re-seeds nothing.
+ *
+ * The same gates as the chain, read off the store instead of a queue row:
+ *
+ *   - the job clears AUTO_REGEN_MIN_FIT with a REAL score (no score means
+ *     "not assessed", which does not clear it);
+ *   - the document has auto-regeneration budget left (AUTO_REGEN_MAX);
+ *   - the unit's `auto_queue_*` switch allows it - `enqueue` refuses
+ *     otherwise, and a refused row must not spend budget, which is why the
+ *     bump happens after the row really exists;
+ *   - the job has no live queue row at all: the chain (or another
+ *     producer) is already working on it, and this sweep must not add a
+ *     second front.
+ *
+ * At most ONE document per job and type is repaired, the newest one. The
+ * store can hold several generated documents of one type for a job (a past
+ * duplication defect), and repairing each of them queued identical-looking
+ * work N times in the panel.
+ *
+ * It queues the REBUILD directly, with the stored review feedback, rather
+ * than a review of a document whose score is already known: one less LLM
+ * call, and the same prompt the chain's own rebuild gets.
+ */
+function enqueueDocRepairs(job: Job, docs: Document[]): number {
+  if (job.score == null || job.score * 100 < AUTO_REGEN_MIN_FIT) return 0
+  const queue = getAIQueue()
+  // Any live row for the job means its chain or another producer is
+  // already working on it.
+  if (queue.some((q) => q.jobId === job.id && q.status !== 'failed')) return 0
+  let enqueued = 0
+  for (const type of ['cv', 'cover_letter'] as const) {
+    const candidates = docs.filter(
+      (d) =>
+        !d.is_base &&
+        d.type === type &&
+        d.verification_score != null &&
+        d.verification_score < PASSING_REVIEW_SCORE
+    )
+    if (candidates.length === 0) continue
+    const doc = candidates.reduce((a, b) => (b.id > a.id ? b : a))
+    if (getDocumentAutoRegenAttempts(doc.id) >= AUTO_REGEN_MAX) continue
+    const row = enqueue({
+      type: type === 'cv' ? 'generate_cv' : 'generate_cover_letter',
+      jobId: job.id,
+      documentId: doc.id,
+      reviewFeedback: doc.verification_feedback ?? undefined
+    })
+    if (!row) continue
+    bumpDocumentAutoRegenAttempts(doc.id)
+    enqueued++
+  }
   return enqueued
 }
 

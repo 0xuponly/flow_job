@@ -9,6 +9,8 @@ vi.mock('./database', () => ({
   listJobs: vi.fn(),
   listDocuments: vi.fn(),
   isScoreFitSuppressed: vi.fn(() => false),
+  getDocumentAutoRegenAttempts: vi.fn(() => 0),
+  bumpDocumentAutoRegenAttempts: vi.fn(() => 1),
   // Per-provider spend ledger + the cap constants that ai.ts imports at
   // module scope. A partial ./database mock that omits them makes the
   // import fail outright, which surfaces as every assertion in the file
@@ -58,10 +60,12 @@ import {
   updateAIQueueItem,
   listJobs,
   listDocuments,
-  isScoreFitSuppressed
+  isScoreFitSuppressed,
+  getDocumentAutoRegenAttempts,
+  bumpDocumentAutoRegenAttempts
 } from './database'
 import { enqueue } from './aiQueue'
-import { AUTO_REVIVE_COOLDOWN_MS, AUTO_REVIVE_MAX } from './types'
+import { AUTO_REGEN_MAX, AUTO_REVIVE_COOLDOWN_MS, AUTO_REVIVE_MAX } from './types'
 
 const mockedGetSettings = vi.mocked(getSettings)
 const mockedGetAIQueue = vi.mocked(getAIQueue)
@@ -71,6 +75,8 @@ const mockedListJobs = vi.mocked(listJobs)
 const mockedListDocuments = vi.mocked(listDocuments)
 const mockedIsSuppressed = vi.mocked(isScoreFitSuppressed)
 const mockedEnqueue = vi.mocked(enqueue)
+const mockedGetRegen = vi.mocked(getDocumentAutoRegenAttempts)
+const mockedBumpRegen = vi.mocked(bumpDocumentAutoRegenAttempts)
 
 function makeSettings(overrides: Partial<Settings> = {}): Settings {
   return {
@@ -211,11 +217,16 @@ describe('the shared eligibility gate', () => {
     // sweep could never do its job. This CV exists and scored 40, so the
     // job is not shippable and the absent cover letter is still wanted.
     seed(1, [makeDoc({ id: 1, type: 'cv', is_base: 0, verification_score: 40 })])
-    expect(runDocsAutoQueueBacklog()).toBe(1)
+    // Two rows: the missing cover letter (the unit) and the CV's own
+    // rebuild (the repair half, which also re-queues a below-bar doc).
+    expect(runDocsAutoQueueBacklog()).toBe(2)
     expect(mockedAddAIQueueItem).toHaveBeenCalledWith({
       type: 'generate_cover_letter',
       jobId: 1
     })
+    expect(mockedEnqueue).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'generate_cv', jobId: 1, documentId: 1 })
+    )
   })
 
   it('reads the threshold from settings rather than a copy of it', () => {
@@ -646,5 +657,119 @@ describe('scheduleNextDocsAutoQueue', () => {
     scheduleNextDocsAutoQueue()
     cancelDocsAutoQueue()
     expect(getDocsAutoQueueState().nextRunAt).toBeNull()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The repair half: a document that EXISTS but sits below the review bar is
+// not "missing", so no unit ever asks for it again. The sweep re-queues the
+// rebuild, bounded exactly like the review->regenerate chain.
+// ---------------------------------------------------------------------------
+describe('re-queues a rebuild for documents below the pass bar', () => {
+  beforeEach(() => {
+    // Earlier cases set these; clearAllMocks does not reset return values.
+    mockedGetRegen.mockReturnValue(0)
+    mockedEnqueue.mockReturnValue({ id: 1 } as AIQueueItem)
+  })
+
+  /** Both units present, so the missing-document half queues nothing. */
+  function seedScored(cvScore: number | null, clScore = 95): void {
+    seed(1, [
+      makeDoc({ id: 10, type: 'cv', verification_score: cvScore, verification_feedback: 'thin on evidence' }),
+      makeDoc({ id: 11, type: 'cover_letter', verification_score: clScore })
+    ])
+  }
+
+  it('queues the rebuild with the stored feedback and charges the budget', () => {
+    seedScored(55)
+    expect(runDocsAutoQueueBacklog()).toBe(1)
+    expect(mockedEnqueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'generate_cv',
+        jobId: 1,
+        documentId: 10,
+        reviewFeedback: 'thin on evidence'
+      })
+    )
+    expect(mockedBumpRegen).toHaveBeenCalledWith(10)
+  })
+
+  it('does the same on the startup / post-scan path', () => {
+    seedScored(55)
+    expect(enqueueDocsBacklog()).toBe(1)
+    expect(mockedEnqueue).toHaveBeenCalledWith(
+      expect.objectContaining({ documentId: 10, reviewFeedback: 'thin on evidence' })
+    )
+  })
+
+  it('stops at the AUTO_REGEN_MAX budget', () => {
+    seedScored(55)
+    mockedGetRegen.mockReturnValue(AUTO_REGEN_MAX)
+    expect(runDocsAutoQueueBacklog()).toBe(0)
+    expect(mockedEnqueue).not.toHaveBeenCalled()
+    expect(mockedBumpRegen).not.toHaveBeenCalled()
+  })
+
+  it('requires a real fit score at or above the auto-regen floor', () => {
+    seedScored(55)
+    for (const score of [null, 0.59]) {
+      mockedListJobs.mockReturnValue([makeJob({ score })])
+      expect(runDocsAutoQueueBacklog()).toBe(0)
+      expect(mockedEnqueue).not.toHaveBeenCalled()
+    }
+    mockedListJobs.mockReturnValue([makeJob({ score: 0.6 })])
+    expect(runDocsAutoQueueBacklog()).toBe(1)
+  })
+
+  it('never repairs the base CV', () => {
+    // Both generated documents pass; only the master CV (which
+    // listDocuments unions in) sits below the bar. It is not this job's work.
+    seed(1, [
+      makeBaseDoc({ verification_score: 40 }),
+      makeDoc({ id: 10, type: 'cv', verification_score: 95 }),
+      makeDoc({ id: 11, type: 'cover_letter', verification_score: 95 })
+    ])
+    expect(runDocsAutoQueueBacklog()).toBe(0)
+    expect(mockedEnqueue).not.toHaveBeenCalled()
+  })
+
+  it('leaves a document that already has live work alone', () => {
+    seedScored(55)
+    mockedGetAIQueue.mockReturnValue([makeQueueItem({ type: 'generate_cv', jobId: 1 })])
+    expect(runDocsAutoQueueBacklog()).toBe(0)
+    expect(mockedEnqueue).not.toHaveBeenCalled()
+  })
+
+  it('queues ONE repair per type, for the newest document, when duplicates exist', () => {
+    // A past duplication defect can leave several generated documents of
+    // one type on a job; repairing each queued identical-looking rows.
+    seed(1, [
+      makeDoc({ id: 10, type: 'cv', verification_score: 50 }),
+      makeDoc({ id: 18, type: 'cv', verification_score: 55 }),
+      makeDoc({ id: 12, type: 'cv', verification_score: 40 }),
+      makeDoc({ id: 11, type: 'cover_letter', verification_score: 95 })
+    ])
+    expect(runDocsAutoQueueBacklog()).toBe(1)
+    expect(mockedEnqueue).toHaveBeenCalledTimes(1)
+    expect(mockedEnqueue).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'generate_cv', documentId: 18 })
+    )
+    expect(mockedBumpRegen).toHaveBeenCalledTimes(1)
+    expect(mockedBumpRegen).toHaveBeenCalledWith(18)
+  })
+
+  it('queues nothing while any row for the job is live', () => {
+    seedScored(55)
+    // A review is already queued: its chain owns what happens next.
+    mockedGetAIQueue.mockReturnValue([makeQueueItem({ type: 'verify', jobId: 1, documentId: 11 })])
+    expect(runDocsAutoQueueBacklog()).toBe(0)
+    expect(mockedEnqueue).not.toHaveBeenCalled()
+  })
+
+  it('does not charge the budget when the switch refuses the row', () => {
+    seedScored(55)
+    mockedEnqueue.mockReturnValue(null)
+    expect(runDocsAutoQueueBacklog()).toBe(0)
+    expect(mockedBumpRegen).not.toHaveBeenCalled()
   })
 })

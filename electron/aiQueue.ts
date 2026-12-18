@@ -2266,12 +2266,13 @@ export function clearQueue(): { removed: number; queue: QueueItemView[] } {
  * every queue row goes through, rather than at the call sites, for two
  * reasons:
  *
- *  1. It cannot be bypassed. There are eight automatic producers of
+ *  1. It cannot be bypassed. There are nine automatic producers of
  *     work today (the fit-landing trigger in fitScorer, the processor's
  *     own generation→review chaining, its review→regenerate loop and its
  *     tailor_job_docs→review fan-out in this file, the fit
  *     re-seeder in fitAutoScore, the documents backlog sweep in
- *     docsAutoQueue, and the two fallback rows the job page's mount
+ *     docsAutoQueue - both its missing-document units and its rebuilds of
+ *     below-bar documents - and the two fallback rows the job page's mount
  *     sweep queues through `documents:autoVerify` and `ai:autoTailor`
  *     in main.ts) and more arrive with every feature
  *     that queues work. A per-call-site check is a rule that only holds
