@@ -1382,8 +1382,8 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
                 <strong>CV</strong>
                 {cv.verification_score != null ? (
                   <div style={{ marginTop: 4 }}>
-                    <span style={{ color: cv.verification_score >= 70 ? 'var(--success)' : 'var(--warning)', fontWeight: 600 }}>
-                      {cv.verification_score}/100 {cv.verification_score >= 70 ? '✓' : '⚠'}
+                    <span style={{ color: cv.verification_score >= PASSING_REVIEW_SCORE ? 'var(--success)' : 'var(--warning)', fontWeight: 600 }}>
+                      {cv.verification_score}/100 {cv.verification_score >= PASSING_REVIEW_SCORE ? '✓' : '⚠'}
                     </span>
                     {cv.verification_feedback && (() => {
                       const { cleanFeedback } = extractRulesFromFeedback(cv.verification_feedback)
@@ -1417,8 +1417,8 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
                 <strong>Cover letter</strong>
                 {coverLetter.verification_score != null ? (
                   <div style={{ marginTop: 4 }}>
-                    <span style={{ color: coverLetter.verification_score >= 70 ? 'var(--success)' : 'var(--warning)', fontWeight: 600 }}>
-                      {coverLetter.verification_score}/100 {coverLetter.verification_score >= 70 ? '✓' : '⚠'}
+                    <span style={{ color: coverLetter.verification_score >= PASSING_REVIEW_SCORE ? 'var(--success)' : 'var(--warning)', fontWeight: 600 }}>
+                      {coverLetter.verification_score}/100 {coverLetter.verification_score >= PASSING_REVIEW_SCORE ? '✓' : '⚠'}
                     </span>
                     {coverLetter.verification_feedback && (() => {
                       const { cleanFeedback } = extractRulesFromFeedback(coverLetter.verification_feedback)
@@ -1452,7 +1452,7 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
                 Generate a CV and cover letter above first.
               </p>
             )}
-            {(cv?.verification_score ?? 0) >= 70 && (coverLetter?.verification_score ?? 0) >= 70 && (
+            {(cv?.verification_score ?? 0) >= PASSING_REVIEW_SCORE && (coverLetter?.verification_score ?? 0) >= PASSING_REVIEW_SCORE && (
               <p style={{ fontSize: 13, color: 'var(--success)', marginTop: 8 }}>✓ Verified and ready to apply</p>
             )}
           </div>

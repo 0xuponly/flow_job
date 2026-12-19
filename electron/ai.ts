@@ -16,6 +16,7 @@ import {
 } from './database'
 import { randomUUID } from 'crypto'
 import type { ApiModelConfig, FitBreakdown, Job, KeywordCategory, KeywordEntry, KeywordResult, KeywordSource, RuleCheck, TailorRequest, TailorResult, VerificationResult } from './types'
+import { PASSING_REVIEW_SCORE } from './types'
 import { createDocument, getJob, replaceDocumentContent } from './database'
 import { readFileSync } from 'fs'
 import { join } from 'path'
@@ -2263,6 +2264,7 @@ export async function verifyDocumentContent(
     return { kind: 'skip', reason: 'deleted', feedback: 'Document was deleted; skipping verification.' }
   }
 
+  const settings = getSettings()
   const systemPrompt = `You are a strict career-document reviewer. Evaluate the ${docType === 'cv' ? 'CV/resume' : 'cover letter'} against the target job posting.
 
 Rate the document 0-100 on these criteria:
@@ -2273,13 +2275,24 @@ Rate the document 0-100 on these criteria:
 - Accuracy: Are there any hallucinations or claims not supported by the base CV?
 
 Output ONLY a JSON object with no markdown:
-{"score": <0-100>, "passed": <true if score >= 70>, "feedback": "<2-3 sentence critique listing specific issues and the most important improvement>"}`
+{"score": <0-100>, "passed": <true if score >= ${PASSING_REVIEW_SCORE}>, "feedback": "<2-3 sentence critique listing specific issues and the most important improvement>"}`
+
+  // The accuracy criterion is only answerable if the reviewer can see what
+  // the candidate actually did: without the base CV it had to treat every
+  // specific claim as unverifiable, which biased scores down and produced
+  // feedback the writer could not act on. Same document the writer gets.
+  const baseCv = settings.base_cv?.trim()
+    ? settings.base_cv
+    : 'No base CV configured.'
 
   const userPrompt = `Job Title: ${job.title}
 Company: ${job.company}
 
 Job Description:
 ${job.description || 'No description provided.'}
+
+Base CV / Background (the candidate's real experience — use it ONLY to check the document's accuracy, never as content to grade):
+${baseCv}
 
 ${docType === 'cv' ? 'CV' : 'Cover Letter'} Content:
 ${doc.content}

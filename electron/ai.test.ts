@@ -1577,6 +1577,45 @@ describe('P1.5 verifyDocumentContent / scoreJobFit — robust extraction + retry
     expect(vi.mocked(database.updateDocumentVerification)).toHaveBeenCalledWith(7, 91, expect.stringContaining('Excellent fit.'))
   })
 
+  it('sends the base CV to the reviewer and states the app pass bar', async () => {
+    // The accuracy criterion ("hallucinations not supported by the base
+    // CV") is unanswerable without the base CV, so it is in the prompt.
+    // And the reviewer's notion of "passed" is the app's bar (80), not
+    // its own 70 - it used to be told 70 while the loop regenerated
+    // anything below 80.
+    vi.spyOn(database, 'listApiModels').mockReturnValue([
+      { id: 'a', name: 'a', enabled: true, base_url: 'https://example.invalid', model: 'm1', api_key: 'k' } as any
+    ])
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      choices: [{ message: { content: '{"score": 91, "passed": true, "feedback": "Excellent fit."}' } }]
+    }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    vi.spyOn(database, 'getJob').mockReturnValue({
+      id: 1, title: 'Senior Engineer', company: 'Acme',
+      description: 'JD', location: 'Remote', requirements: null,
+      score: null, fit_score_version: null, fit_source: null,
+      fit_breakdown: null, fit_last_error: null, fit_error_toasted: null,
+      match_grade: null, fit_rationale: null, status: 'sourced'
+    } as any)
+    vi.spyOn(database, 'getDocument').mockReturnValue({
+      id: 7, job_id: 1, content: 'CV body', type: 'cv',
+      title: 'CV', created_at: '', updated_at: '', tailor_status: null,
+      tailor_last_error: null, verification_score: null,
+      verification_feedback: null, verification_result: null
+    } as any)
+    // One-shot: consumed by the reviewer's own read, before callAI's.
+    vi.mocked(database.getSettings).mockReturnValueOnce({
+      provider_call_cap: 50, base_cv: 'BASE-CV-MARKER-123'
+    } as any)
+
+    const { verifyDocumentContent } = await import('./ai')
+    await verifyDocumentContent(1, 7, 'cv')
+
+    const body = JSON.parse((fetchMock.mock.calls[0] as unknown as [string, { body: string }])[1].body)
+    expect(body.messages[1].content).toContain('BASE-CV-MARKER-123')
+    expect(body.messages[0].content).toContain('score >= 80')
+  })
+
   it('verifyDocumentContent parses a fenced ```json``` response (P1.5.a preferred path)', async () => {
     vi.spyOn(database, 'listApiModels').mockReturnValue([
       { id: 'a', name: 'a', enabled: true, base_url: 'https://example.invalid', model: 'm1', api_key: 'k' } as any
