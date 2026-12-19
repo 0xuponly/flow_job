@@ -287,7 +287,8 @@ if (jobDocWorkInFlight(queue, job.id, [unit.docType])) continue
  *
  *   - the job clears AUTO_REGEN_MIN_FIT with a REAL score (no score means
  *     "not assessed", which does not clear it);
- *   - the document has auto-regeneration budget left (AUTO_REGEN_MAX).
+ *   - the document has auto-regeneration budget left (the
+ *     `auto_regen_max` setting, default AUTO_REGEN_MAX).
  *     The sweep does not charge it: the review of the rebuilt document
  *     charges one per failing round, and charging here too would spend two
  *     for one round. A rebuilt document is re-scored (or its score
@@ -310,6 +311,10 @@ if (jobDocWorkInFlight(queue, job.id, [unit.docType])) continue
 function enqueueDocRepairs(job: Job, docs: Document[]): number {
   if (job.score == null || job.score * 100 < AUTO_REGEN_MIN_FIT) return 0
   const queue = getAIQueue()
+  // The cap is a setting (Settings > Auto-queue); the constant is the
+  // default for a store that predates it. Read once per job: it bounds
+  // every document below.
+  const regenMax = getSettings().auto_regen_max ?? AUTO_REGEN_MAX
   // Any live row for the job means its chain or another producer is
   // already working on it.
   if (queue.some((q) => q.jobId === job.id && q.status !== 'failed')) return 0
@@ -324,7 +329,7 @@ function enqueueDocRepairs(job: Job, docs: Document[]): number {
     )
     if (candidates.length === 0) continue
     const doc = candidates.reduce((a, b) => (b.id > a.id ? b : a))
-    if (getDocumentAutoRegenAttempts(doc.id) >= AUTO_REGEN_MAX) continue
+    if (getDocumentAutoRegenAttempts(doc.id) >= regenMax) continue
     const row = enqueue({
       type: type === 'cv' ? 'generate_cv' : 'generate_cover_letter',
       jobId: job.id,

@@ -712,6 +712,20 @@ describe('re-queues a rebuild for documents below the pass bar', () => {
     expect(mockedBumpRegen).not.toHaveBeenCalled()
   })
 
+  it('reads the budget from the auto_regen_max setting, not the constant', () => {
+    seedScored(55)
+    // The setting is the enforced cap (Settings > Auto-queue); the
+    // constant is only its default.
+    mockedGetSettings.mockReturnValue(makeSettings({ auto_regen_max: 2 }))
+    mockedGetRegen.mockReturnValue(2)
+    expect(runDocsAutoQueueBacklog()).toBe(0)
+    expect(mockedEnqueue).not.toHaveBeenCalled()
+
+    // One below the configured cap is still repaired.
+    mockedGetRegen.mockReturnValue(1)
+    expect(runDocsAutoQueueBacklog()).toBe(1)
+  })
+
   it('requires a real fit score at or above the auto-regen floor', () => {
     seedScored(55)
     for (const score of [null, 0.59]) {

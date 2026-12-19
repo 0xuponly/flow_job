@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import type { ApiModelConfig, Settings } from '../types'
+import { AUTO_REGEN_MAX } from '../types'
 import {
   PROVIDER_SPEND_POLL_MS,
   providerSpendAsOf,
@@ -178,6 +179,10 @@ export default function SettingsPage() {
   // Falls back to the documented default when a store predates the key, which
   // is the same value the main process normalises it to.
   const [providerCallCap, setProviderCallCap] = useState(50)
+  // Same shape for the automatic-rebuild budget: its own state so the input
+  // can hold a half-typed number, initialised from the store and saved
+  // through the same one-key write path.
+  const [regenMax, setRegenMax] = useState(AUTO_REGEN_MAX)
   // What the AI providers have ACTUALLY spent in the rolling 4h window, one
   // row per provider, read from the same ledger the cap is measured against.
   //
@@ -474,6 +479,12 @@ export default function SettingsPage() {
         s.provider_call_cap = 50
       }
       setProviderCallCap(s.provider_call_cap)
+      // The rebuild budget: a store written before the key existed gets the
+      // default, the same value the main process normalises it to.
+      if (typeof s.auto_regen_max !== 'number' || !Number.isFinite(s.auto_regen_max)) {
+        s.auto_regen_max = AUTO_REGEN_MAX
+      }
+      setRegenMax(s.auto_regen_max)
       // Free public job APIs default to enabled for first-time users.
       // Existing users with `false` (explicitly disabled) keep their choice.
       if (typeof s.aggregator_remotive_enabled !== 'boolean') s.aggregator_remotive_enabled = true
@@ -1086,6 +1097,46 @@ export default function SettingsPage() {
           <p style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 8 }}>
             Switches save as soon as you change them. Work already in the queue keeps running — clearing it is a separate action in the Queue panel.
           </p>
+
+          <div className="section-title">Automatic rebuilds</div>
+          <div className="card">
+            <div className="form-group">
+              <label htmlFor="auto-regen-max" style={{ display: 'block', marginBottom: 4 }}>
+                Let the app rebuild one document this many times
+              </label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <input
+                  id="auto-regen-max"
+                  type="number"
+                  min={0}
+                  max={50}
+                  step={1}
+                  style={{ width: 90 }}
+                  disabled={autoQueueSaving}
+                  value={regenMax}
+                  onChange={(e) => {
+                    const n = parseInt(e.target.value, 10)
+                    if (!Number.isNaN(n) && n >= 0 && n <= 50) {
+                      const previous = regenMax
+                      setRegenMax(n)
+                      void saveAutoQueueValue('auto_regen_max', n, 'Failed to save the rebuild limit: ')
+                        .then((saved) => {
+                          // Put the input back when the store refused the
+                          // value, so it never claims a cap the app is not
+                          // enforcing.
+                          if (!saved) setRegenMax(previous)
+                        })
+                    }
+                  }}
+                />
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>rebuilds per document</span>
+              </div>
+              <p style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
+                A document reviewed below the pass score is rebuilt automatically until it passes or
+                this budget runs out. 0 turns automatic rebuilds off — regenerating by hand always works.
+              </p>
+            </div>
+          </div>
 
           <div className="section-title">AI provider budget</div>
           <div className="card">

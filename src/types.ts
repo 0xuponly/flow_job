@@ -166,6 +166,13 @@ export interface Settings {
   // document generation + AI review once its fit score lands. No UI
   // writes it: it lived in the retired Scan tab "Auto-Queue" section.
   auto_doc_min_fit: number
+  /**
+   * How many automatic rebuilds ONE document may receive before the app
+   * stops retrying it on its own (Settings > Auto-queue). 0 turns the
+   * loop off; manual regeneration is never gated. Mirrors the main
+   * process, which owns the clamping.
+   */
+  auto_regen_max: number
   // Per-kind auto-queue switches (Settings > Auto-queue). Each gates
   // AUTOMATIC queueing only — an explicit generate / verify / tailor
   // still queues with these off. Default true; see the main-process
@@ -332,12 +339,16 @@ export const AUTO_REVIVE_MAX = 3
  * in electron/types.ts.
  *
  * The Settings copy has to state what the main process will actually
- * do — "auto-regenerates up to 5x if the review scores below 80" is a
- * promise about the queue, and while the numbers were hardcoded
- * literals in the JSX they were free to drift from the behaviour they
- * describe (they did: the loop could only ever run once, so the page
- * was promising five). Rendering them from the constants means the
- * copy is a consequence of the behaviour rather than a copy of it.
+ * do. The numbers were hardcoded literals in the JSX once and were free
+ * to drift from the behaviour they describe (they did: the loop could
+ * only ever run once, so the page was promising five). Rendering them
+ * from the constants means the copy is a consequence of the behaviour
+ * rather than a copy of it.
+ *
+ * AUTO_REGEN_MAX is the DEFAULT of the `auto_regen_max` setting, not the
+ * enforced cap: the main process clamps whatever the user chose, and the
+ * Settings input renders the stored value. This copy is what a store
+ * with no value falls back to.
  *
  * Kept as literals rather than shared over IPC for the same reason as
  * AUTO_REVIVE_MAX: duplicating a few integers is cheaper than a round

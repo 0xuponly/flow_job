@@ -13,6 +13,7 @@ import { providerKey, providerKeyMoved } from './providerKey'
 import { isCooldownBlockedMessage } from './cooldownBlock'
 import { createWriteCoalescer, type WriteCoalescer } from './writeCoalescer'
 import { isEffortLevel, DEFAULT_EFFORT_DEFAULTS } from '../src/reasoningEffort'
+import { AUTO_REGEN_MAX, MAX_AUTO_REGEN_MAX, MIN_AUTO_REGEN_MAX } from './types'
 import type {
   ApiModelConfig,
   AIQueueItem,
@@ -210,6 +211,10 @@ function defaultStore(): Store {
       passphrase: '',
       // P1.7 (BRIEF5 §4): fit threshold for auto document generation.
       auto_doc_min_fit: 40,
+      // How many automatic rebuilds one document gets (Settings >
+      // Auto-queue). A store that predates the key falls back to the
+      // documented default; see the normaliser in loadStore.
+      auto_regen_max: AUTO_REGEN_MAX,
       // Auto-queue switches (Settings > Auto-queue). All true: this is
       // the behaviour that shipped before the keys existed, so an
       // upgrade changes nothing until the user turns one off. They gate
@@ -473,6 +478,21 @@ export function loadStore(): Store {
       store.settings.auto_doc_min_fit = 40
     } else if (store.settings.auto_doc_min_fit > 0 && store.settings.auto_doc_min_fit <= 1) {
       store.settings.auto_doc_min_fit = Math.round(store.settings.auto_doc_min_fit * 100)
+    }
+    // The automatic-rebuild budget per document. Same stance as the
+    // provider call cap below: "unreadable" must never mean "unbounded"
+    // for a number whose whole job is to bound unattended spend, so a
+    // missing or non-finite value resolves to the default. A finite one is
+    // clamped rather than discarded - 0 is a legitimate "turn the loop
+    // off" (manual regeneration still works), and a huge one is the user's
+    // own choice, up to the ceiling.
+    if (typeof store.settings.auto_regen_max !== 'number' || !Number.isFinite(store.settings.auto_regen_max)) {
+      store.settings.auto_regen_max = AUTO_REGEN_MAX
+    } else {
+      store.settings.auto_regen_max = Math.min(
+        MAX_AUTO_REGEN_MAX,
+        Math.max(MIN_AUTO_REGEN_MAX, Math.round(store.settings.auto_regen_max))
+      )
     }
     // Backfill the auto-queue switches: anything that is not already a
     // boolean becomes `true`.
@@ -1644,7 +1664,7 @@ export function bumpDocumentAutoRegenAttempts(id: number): number | null {
  *
  * Gated by `auto_regen_budget_reset_v1`, so it runs once per store and a
  * second launch touches nothing. Deliberately does NOT reset the counter on
- * every launch: that would make AUTO_REGEN_MAX meaningless.
+ * every launch: that would make the auto-regeneration cap meaningless.
  */
 export function resetDocumentAutoRegenBudgets(): { reset: number } {
   const s = loadStore()

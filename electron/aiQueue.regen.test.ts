@@ -51,6 +51,7 @@ import {
   updateSettings
 } from './database'
 import { resetModelHealth } from './ai'
+import { log } from './logger'
 import { listActiveNotifications } from './notifications'
 import { processQueue, enqueue, enqueueAndWait, clearQueue } from './aiQueue'
 import { AUTO_REGEN_MAX, type Document } from './types'
@@ -206,6 +207,52 @@ describe('auto review -> regenerate loop', () => {
     // One review to start, then one per rebuild.
     expect(rec.reviews).toHaveLength(AUTO_REGEN_MAX + 1)
     expect(rec.generations).toHaveLength(AUTO_REGEN_MAX)
+  })
+
+  it('honours the auto_regen_max setting rather than the constant', async () => {
+    // The cap is user-editable (Settings > Auto-queue); AUTO_REGEN_MAX is
+    // only the default a store without the key falls back to.
+    updateSettings({ auto_regen_max: 2 })
+    const { doc } = seedFailingDoc()
+    const rec = stubLlm(40)
+
+    await drain()
+
+    expect(getDocument(doc.id)?.auto_regen_attempts).toBe(2)
+    expect(rec.reviews).toHaveLength(3)
+    expect(rec.generations).toHaveLength(2)
+  })
+
+  it('auto_regen_max 0 turns the loop off, but the review still runs', async () => {
+    updateSettings({ auto_regen_max: 0 })
+    const { doc } = seedFailingDoc()
+    const rec = stubLlm(40)
+
+    await drain()
+
+    // The document is still reviewed and still carries its score; only the
+    // automatic rebuild is off. A person can regenerate by hand.
+    expect(rec.reviews).toHaveLength(1)
+    expect(rec.generations).toHaveLength(0)
+    expect(getDocument(doc.id)?.verification_score).toBe(40)
+    expect(getDocument(doc.id)?.auto_regen_attempts ?? 0).toBe(0)
+  })
+
+  it('logs the failing score, not just the skip', async () => {
+    // "Why was this not rebuilt?" needs the score: a 79 and a 40 call for
+    // different decisions, and the pass case is the only one that was
+    // ever announced.
+    const { job, doc } = seedFailingDoc()
+    stubLlm(40)
+    const info = vi.spyOn(log.ai, 'info')
+
+    await drain()
+
+    const lines = info.mock.calls.map((c) => String(c[0]))
+    expect(lines).toContain(
+      `aiQueue: review below bar for document ${doc.id} (job ${job.id}): score 40/80`
+    )
+    info.mockRestore()
   })
 
   it('spends no more than the budget — a permanently failing document stops', async () => {

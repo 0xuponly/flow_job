@@ -317,6 +317,21 @@ export interface Settings {
    */
   auto_doc_min_fit: number
   /**
+   * How many automatic rebuilds ONE document may receive.
+   *
+   * A document whose AI review scores below PASSING_REVIEW_SCORE is
+   * rebuilt again and again until it passes or this budget runs out.
+   * It is a lifetime counter per document (`auto_regen_attempts`), so
+   * the budget is spent across sessions, not per launch.
+   *
+   * Editable in Settings > Auto-queue: 0 turns automatic rebuilds off
+   * (a person can still regenerate by hand), and the cap exists to
+   * bound unattended spend, so it is clamped on load rather than
+   * trusted. AUTO_REGEN_MAX is the default for a store that predates
+   * the key.
+   */
+  auto_regen_max: number
+  /**
    * Per-kind auto-queue switches (Settings > Auto-queue).
    *
    * Every one of these gates AUTOMATIC enqueues only. A manual user
@@ -381,7 +396,7 @@ export interface Settings {
    * A NEW flag rather than a reset of the counter at every launch, for
    * the same reason the queue repairs have their own: it is the record
    * that a given store got the reset, and re-arming it would refill the
-   * budget forever and make AUTO_REGEN_MAX meaningless.
+   * budget forever and make the cap meaningless.
    */
   auto_regen_budget_reset_v1: string
   /**
@@ -577,12 +592,22 @@ export type AIQueueItemStatus = 'pending' | 'processing' | 'failed'
 /**
  * P1.7 (BRIEF5 §2): auto review→regenerate loop bounds.
  * A document whose AI review scores below PASSING_REVIEW_SCORE is
- * rebuilt up to AUTO_REGEN_MAX times. After the cap, the document is
- * flagged for manual attention (its verification_score stays below the
- * pass bar and the user regenerates by hand).
+ * rebuilt up to `auto_regen_max` times (Settings > Auto-queue; the
+ * constants here are its default and clamp). After the cap, the document
+ * is flagged for manual attention (its verification_score stays below
+ * the pass bar and the user regenerates by hand).
  */
 export const PASSING_REVIEW_SCORE = 80
+/** Default for `Settings.auto_regen_max`, and the fallback when it is absent. */
 export const AUTO_REGEN_MAX = 5
+/** 0 = no automatic rebuilds at all; the loop is off, manual presses still work. */
+export const MIN_AUTO_REGEN_MAX = 0
+/**
+ * The ceiling for the setting. Not "no limit": the budget bounds
+ * unattended spend, so even the user's own choice is clamped - but high
+ * enough that raising it is the way to keep looping without a code change.
+ */
+export const MAX_AUTO_REGEN_MAX = 50
 
 /**
  * The fit floor for spending an automatic rebuild on a failing review.

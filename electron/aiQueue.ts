@@ -552,6 +552,25 @@ function logAutoRegenSkipped(item: AIQueueItem, reason: string): void {
   }
 }
 
+/**
+ * One line in the AI log for every review that lands below the pass bar.
+ *
+ * Passing reviews are announced ("score 88" in the completion record);
+ * failing ones were silent, so the log showed a document going round
+ * and round without ever saying HOW far below the bar it was. A 79 and
+ * a 40 call for different decisions - one more round versus a rewrite
+ * of the prompt - and only the score tells them apart.
+ */
+function logReviewBelowBar(item: AIQueueItem, score: number): void {
+  try {
+    log.ai.info(
+      `aiQueue: review below bar for document ${item.documentId} (job ${item.jobId}): score ${score}/${PASSING_REVIEW_SCORE}`
+    )
+  } catch {
+    /* logging must never break the queue */
+  }
+}
+
 async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
   // Every request this function makes is the app's own — with one exception,
   // and the exception is the entire subject of this block.
@@ -946,12 +965,17 @@ async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
           // it was; the regeneration below is the app's own follow-up.
           settleWaiter(item.id, { kind: 'result', value: result })
           // P1.7 §2: review < PASSING_REVIEW_SCORE triggers one
-          // auto-regeneration of the SAME doc type, bounded by
-          // AUTO_REGEN_MAX attempts. A `skip` result (deleted document,
+          // auto-regeneration of the SAME doc type, bounded by the
+          // auto-regeneration cap. A `skip` result (deleted document,
           // parse failure, rate-limited) is NOT a failing review and
           // must not feed the loop — callers already treat skip as
           // "no review happened".
           if (result.kind === 'review' && result.score < PASSING_REVIEW_SCORE) {
+            logReviewBelowBar(item, result.score)
+            // The cap is a setting now (Settings > Auto-queue), clamped on
+            // load; a store that predates the key falls back to the
+            // documented default. 0 turns the loop off.
+            const regenMax = getSettings().auto_regen_max ?? AUTO_REGEN_MAX
             // FIT GATE: an automatic rebuild is unattended spend, so it
             // is only spent on a job the candidate would actually
             // pursue. `score` is stored 0-1 and the floor is 0-100, on
@@ -976,17 +1000,17 @@ async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
             // regeneration below REPLACES IN PLACE, so the budget
             // carries across rounds: read 0 -> bump 1 -> rebuild the
             // same row -> re-queue the review of that same row, until
-            // the counter reaches AUTO_REGEN_MAX. Pointing the
+            // the counter reaches the cap. Pointing the
             // regeneration at a new row instead (which is what
             // happened while this item carried only a jobId) reset the
             // counter every round and made the cap unreachable.
             const attemptsSoFar = getDocumentAutoRegenAttempts(item.documentId)
-            if (attemptsSoFar >= AUTO_REGEN_MAX) {
+            if (attemptsSoFar >= regenMax) {
               // Cap reached: stop auto-looping. The document keeps its
               // sub-80 verification_score, which is already what the
               // user sees, so it is flagged for manual attention
               // without needing a separate flag column.
-              logAutoRegenSkipped(item, `budget spent (${attemptsSoFar}/${AUTO_REGEN_MAX})`)
+              logAutoRegenSkipped(item, `budget spent (${attemptsSoFar}/${regenMax})`)
               return
             }
             const next = bumpDocumentAutoRegenAttempts(item.documentId)
@@ -999,8 +1023,8 @@ async function processItem(item: AIQueueItem, epoch: number): Promise<void> {
               logAutoRegenSkipped(item, 'document was deleted')
               return
             }
-            if (next > AUTO_REGEN_MAX) {
-              logAutoRegenSkipped(item, `budget spent (${next}/${AUTO_REGEN_MAX})`)
+            if (next > regenMax) {
+              logAutoRegenSkipped(item, `budget spent (${next}/${regenMax})`)
               return
             }
             if (epoch !== clearEpoch) {

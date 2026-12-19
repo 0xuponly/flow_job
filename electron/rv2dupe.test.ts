@@ -1246,20 +1246,24 @@ describe('5. the five previously-fixed defects are still fixed', () => {
     // And once more (+7) when the verify case began recomputing the
     // doc-derived status after a review: those lines sit above every site
     // below it. Still the same set of call sites.
+    //
+    // Then (+17) when the rebuild cap became a setting and every failing
+    // review started logging its score. Same cross-check, same answer:
+    // no call site added, removed or reclassified.
     expect(rows.filter((r) => r.manual).map((r) => `${r.where}:${r.line}`).sort()).toEqual([
-      'electron/aiQueue.ts:1152',
-      'electron/aiQueue.ts:1154',
+      'electron/aiQueue.ts:1176',
+      'electron/aiQueue.ts:1178',
       'electron/main.ts:1025',
       'electron/main.ts:723',
       'electron/main.ts:764',
       'electron/main.ts:974'
     ])
     expect(rows.filter((r) => !r.manual).map((r) => `${r.where}:${r.line}`).sort()).toEqual([
-      'electron/aiQueue.ts:1011',
-      'electron/aiQueue.ts:1119',
-      'electron/aiQueue.ts:908',
+      'electron/aiQueue.ts:1035',
+      'electron/aiQueue.ts:1143',
+      'electron/aiQueue.ts:927',
       'electron/docsAutoQueue.ts:258',
-      'electron/docsAutoQueue.ts:328',
+      'electron/docsAutoQueue.ts:333',
       'electron/fitAutoScore.ts:191',
       'electron/fitScorer.ts:136',
       'electron/main.ts:746',

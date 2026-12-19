@@ -207,11 +207,11 @@ const INVENTORY: Record<string, { line: number; manual: boolean; present?: boole
     { line: 1025, manual: true, present: true, why: 'tailor:quickApply — Quick Apply, which has NO direct call at all' }
   ],
   'electron/aiQueue.ts': [
-    { line: 908, manual: false, why: 'processor: generation finished, chain the review' },
-    { line: 1011, manual: false, why: 'processor: review failed, auto-regenerate the document' },
-    { line: 1119, manual: false, why: 'processor: tailor_job_docs finished, review each new document' },
+    { line: 927, manual: false, why: 'processor: generation finished, chain the review' },
+    { line: 1035, manual: false, why: 'processor: review failed, auto-regenerate the document' },
+    { line: 1143, manual: false, why: 'processor: tailor_job_docs finished, review each new document' },
     {
-      line: 1152,
+      line: 1176,
       manual: true,
       why:
         "processor: a lane tailor_job_docs' provider REFUSED, so the missing " +
@@ -226,7 +226,7 @@ const INVENTORY: Record<string, { line: number; manual: boolean; present?: boole
         'it can enqueue anything, so there is nothing here to inherit.'
     },
     {
-      line: 1154,
+      line: 1178,
       manual: true,
       why: 'the same handoff for the cover-letter half'
     }
@@ -239,7 +239,7 @@ const INVENTORY: Record<string, { line: number; manual: boolean; present?: boole
   ],
   'electron/docsAutoQueue.ts': [
     { line: 258, manual: false, why: 'documents backlog sweep — the app re-seeding a cleared queue' },
-    { line: 328, manual: false, why: 'documents backlog sweep — re-queueing the rebuild of a below-bar document, bounded by AUTO_REGEN_MAX' }
+    { line: 333, manual: false, why: 'documents backlog sweep — re-queueing the rebuild of a below-bar document, bounded by AUTO_REGEN_MAX' }
   ]
 }
 
@@ -1099,11 +1099,11 @@ it('agrees with the tree, producer for producer and fan-out included', () => {
     // and from the comment.
     const automatic = callSites().filter((c) => !c.manual)
     expect(automatic.map((c) => `${c.where}:${c.line}`).sort()).toEqual([
-      'electron/aiQueue.ts:1011',
-      'electron/aiQueue.ts:1119',
-      'electron/aiQueue.ts:908',
+      'electron/aiQueue.ts:1035',
+      'electron/aiQueue.ts:1143',
+      'electron/aiQueue.ts:927',
       'electron/docsAutoQueue.ts:258',
-      'electron/docsAutoQueue.ts:328',
+      'electron/docsAutoQueue.ts:333',
       'electron/fitAutoScore.ts:191',
       'electron/fitScorer.ts:136',
       'electron/main.ts:746',
