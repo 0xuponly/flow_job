@@ -542,7 +542,6 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
     if (job.score == null || job.score * 100 < AUTO_REGEN_MIN_FIT) {
       return { doc: { ...doc, verification_score: v.score, verification_feedback: v.feedback }, queued }
     }
-    let prevContent = doc.content
     let prevFeedback = v.feedback
     let bestId = doc.id
     let bestScore = v.score
@@ -554,10 +553,17 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
       // sweep's own repair ladder, reached because a review scored under
       // the pass bar, and nobody pressed Regenerate. Same five-rounds
       // shape, app's budget.
+      //
+      // Same context shape as the queue's own rebuild: the row to replace
+      // in place, and the critique to answer. This used to stuff both into
+      // `base_content`, which REPLACES the real base CV in the prompt - so
+      // the writer lost the candidate's actual background and never got a
+      // review section at all.
       const r = await api.autoTailorDocument({
         job_id: job.id,
         document_type: doc.type,
-        base_content: `Previous version had these issues: ${prevFeedback}\n\n---\n${prevContent}`
+        document_id: bestId,
+        reviewFeedback: prevFeedback
       })
       if ('queued' in r) {
         // AI is rate-limited; bail with the best score we've seen so far.
@@ -567,7 +573,6 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
         queued = r.queued === true
         break
       }
-      prevContent = r.content
       bestId = r.document_id
       const app = await api.getOrCreateApplication(job.id)
       await api.updateApplication(app.id, {
@@ -603,7 +608,18 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
   async function handleTailor(type: 'cv' | 'cover_letter') {
     setTailoring(type)
     try {
-      const result = await api.tailorDocument({ job_id: job.id, document_type: type })
+      // Acting on an existing document is a REBUILD, so it carries the same
+      // context the automatic lanes do: the row to replace in place, and the
+      // stored review feedback to answer. Without them the button wrote a
+      // blind second version as a brand-new row.
+      const target = type === 'cv' ? cv : coverLetter
+      const result = await api.tailorDocument({
+        job_id: job.id,
+        document_type: type,
+        ...(target
+          ? { document_id: target.id, reviewFeedback: target.verification_feedback ?? undefined }
+          : {})
+      })
       if (result && typeof result === 'object' && 'queued' in result) {
         notify('AI is rate-limited — generation added to queue. Will retry automatically.', 'info')
         return

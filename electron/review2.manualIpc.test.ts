@@ -202,6 +202,24 @@ describe('real IPC handlers with every auto_queue_* switch OFF', () => {
     expect(rows('generate_cover_letter').map((r) => r.jobId)).toEqual([jobId])
   })
 
+  it('ai:tailor carries a rebuild\'s document id and review feedback onto the row', async () => {
+    // A manual rebuild of an existing document is the same work as the
+    // queue's own regeneration, so it must reach the prompt with the same
+    // context instead of writing blind.
+    const jobId = addJob()
+    const doc = createDocument('cv', 'CV', 'CONTENT', jobId)
+    const out = await invoke('ai:tailor', {
+      job_id: jobId,
+      document_type: 'cv',
+      document_id: doc.id,
+      reviewFeedback: 'thin on evidence'
+    })
+    expect(out).toEqual({ queued: true })
+    const [row] = rows('generate_cv')
+    expect(row.documentId).toBe(doc.id)
+    expect(row.reviewFeedback).toBe('thin on evidence')
+  })
+
   it('tailor:quickApply (Quick Apply) still queues', async () => {
     const jobId = addJob()
     const out = await invoke('tailor:quickApply', jobId)

@@ -993,7 +993,11 @@ function registerIpc(): void {
       queued:
         enqueue({
           type: request.document_type === 'cv' ? 'generate_cv' : 'generate_cover_letter',
-          jobId: request.job_id
+          jobId: request.job_id,
+          // The queued fallback keeps the same context the direct call had:
+          // without these the rebuild would be blind and would mint a new row.
+          documentId: request.document_id,
+          reviewFeedback: request.reviewFeedback
         }) !== null
     }
   })

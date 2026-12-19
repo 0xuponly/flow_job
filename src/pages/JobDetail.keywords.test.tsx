@@ -153,6 +153,33 @@ describe('tailoring keyword handoff', () => {
     expect(tailorDocument).toHaveBeenCalledWith({ job_id: 1, document_type: 'cv' })
   })
 
+  it('a manual rebuild carries the document id and its review feedback', async () => {
+    // Same context as the automatic lanes: replace this row in place and
+    // answer the critique. It used to send neither, so the button wrote a
+    // blind second version as a brand-new row.
+    const tailorDocument = vi.fn(async (_req: Record<string, unknown>) => ({ queued: true }))
+    installApi({
+      tailorDocument,
+      listDocuments: vi.fn(async () => [
+        doc({ id: 9, verification_score: 61, verification_feedback: 'thin on evidence' })
+      ]),
+      // Held open: the mount sweep must not rewrite the document's local
+      // score/feedback between render and click.
+      verifyDocument: vi.fn(() => new Promise(() => undefined))
+    })
+    renderDetail()
+
+    fireEvent.click(await screen.findByRole('button', { name: /Regenerate CV/i }))
+    await waitFor(() => expect(tailorDocument).toHaveBeenCalled())
+
+    expect(tailorDocument).toHaveBeenCalledWith({
+      job_id: 1,
+      document_type: 'cv',
+      document_id: 9,
+      reviewFeedback: 'thin on evidence'
+    })
+  })
+
   it('does not pre-filter keywords for the automatic repair sweep', async () => {
     const autoTailorDocument = vi.fn(async (_req: Record<string, unknown>) => ({
       document_id: 9,
@@ -168,6 +195,11 @@ describe('tailoring keyword handoff', () => {
     await waitFor(() => expect(autoTailorDocument).toHaveBeenCalled())
     for (const [req] of autoTailorDocument.mock.calls) {
       expect(req).not.toHaveProperty('topKeywords')
+      // The repair carries the same context as the queue's rebuild: the row
+      // to replace in place and the critique to answer. It used to stuff
+      // both into `base_content`, which replaced the real base CV.
+      expect(req).toMatchObject({ document_id: 9, reviewFeedback: 'weak' })
+      expect(req).not.toHaveProperty('base_content')
     }
   })
 

@@ -1253,7 +1253,7 @@ describe('5. the five previously-fixed defects are still fixed', () => {
     expect(rows.filter((r) => r.manual).map((r) => `${r.where}:${r.line}`).sort()).toEqual([
       'electron/aiQueue.ts:1176',
       'electron/aiQueue.ts:1178',
-      'electron/main.ts:1025',
+      'electron/main.ts:1029',
       'electron/main.ts:723',
       'electron/main.ts:764',
       'electron/main.ts:974'

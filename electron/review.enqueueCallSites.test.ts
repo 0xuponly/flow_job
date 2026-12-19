@@ -204,7 +204,7 @@ const INVENTORY: Record<string, { line: number; manual: boolean; present?: boole
     { line: 764, manual: true, present: true, why: 'documents:regenerateSection — the Regenerate button' },
     { line: 974, manual: true, present: true, why: 'ai:tailor — Tailor / Generate, likewise' },
     { line: 994, manual: false, why: 'ai:autoTailor — the same sweep\'s regeneration loop. Automatic for both halves of the misclassification' },
-    { line: 1025, manual: true, present: true, why: 'tailor:quickApply — Quick Apply, which has NO direct call at all' }
+    { line: 1029, manual: true, present: true, why: 'tailor:quickApply — Quick Apply, which has NO direct call at all' }
   ],
   'electron/aiQueue.ts': [
     { line: 927, manual: false, why: 'processor: generation finished, chain the review' },
@@ -335,7 +335,7 @@ it('leaves the ungated type with no automatic producer at all', () => {
     // about who may call them.
     const granted = sites.filter((s) => s.present)
     expect(granted.map((s) => `${s.where}:${s.line}`).sort()).toEqual([
-      'electron/main.ts:1025',
+      'electron/main.ts:1029',
       'electron/main.ts:723',
       'electron/main.ts:764',
       'electron/main.ts:974'
@@ -397,7 +397,7 @@ it('leaves the ungated type with no automatic producer at all', () => {
     // (the four `present` sites above) plus exactly these two.
     expect(
       sites.filter((s) => s.where === 'electron/main.ts').map((s) => s.line).sort((a, b) => a - b)
-    ).toEqual([723, 746, 764, 974, 994, 1025])
+    ).toEqual([723, 746, 764, 974, 994, 1029])
   })
 
   it('never lets the refused-lane handoff inherit a grant', () => {

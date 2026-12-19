@@ -534,6 +534,12 @@ export interface TailorRequest {
   base_content?: string
   /** The reviewer's critique when this is a rebuild; see electron/types.ts. */
   reviewFeedback?: string
+  /**
+   * Rebuild THIS document instead of inserting a new one. Set when acting on
+   * a document that already exists, so the rebuild keeps its identity and
+   * its auto-regeneration budget; absent for a first generation.
+   */
+  document_id?: number
 }
 
 export interface TailorResult {
