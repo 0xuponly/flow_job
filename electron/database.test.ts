@@ -47,6 +47,10 @@ const storeDir = `/tmp/flow_job-test-${process.env.FLOW_JOB_TEST_RUN_ID ?? `pid$
 const storeFile = join(storeDir, 'apply-assistant-data.json')
 const keyFile = join(storeDir, 'apply-assistant-key')
 
+// With the coalescing delay at 0 the write runs on the promise chain, so a
+// macrotask yield is what a real process boundary gives us for free.
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
+
 beforeEach(() => {
   // Force a fresh in-memory store between tests. reloadStore() resets
   // the cached `store` and calls loadStore(), but loadStore() reads
@@ -612,10 +616,6 @@ describe('reasoning effort defaults (Settings > Effort)', () => {
     expect(getSettings().reasoning_effort_defaults).toEqual(DEFAULT_EFFORT_DEFAULTS)
   })
 
-  // With the coalescing delay at 0 the write runs on the promise chain, so a
-  // macrotask yield is what a real process boundary gives us for free.
-  const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
-
   it('keeps an explicitly empty map instead of re-defaulting it', async () => {
     // "No bounds" is a choice, not a missing value: once the user has said
     // it, a reload must not quietly put the shipped defaults back.
@@ -655,11 +655,55 @@ describe('career intent settings', () => {
     // chain), or the reload would read the pre-update file and this would
     // pass without the normaliser doing anything.
     updateSettings({ salary_floor: -5, salary_currency: 'dollars' })
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await flush()
     reloadStore()
     const s = getSettings()
     expect(s.salary_floor).toBe(0)
     expect(s.salary_currency).toBe('')
+  })
+
+  it('keeps valid intent values across a reload, rounding the floor', async () => {
+    // The positive path: a normaliser that reset unconditionally (or a
+    // currency regex narrowed past real codes) must fail here, not just
+    // on the invalid inputs above.
+    updateSettings({ target_titles: 'Staff Engineer', salary_floor: 100000.6, salary_currency: 'USD' })
+    await flush()
+    reloadStore()
+    const s = getSettings()
+    expect(s.target_titles).toBe('Staff Engineer')
+    expect(s.salary_floor).toBe(100001)
+    expect(s.salary_currency).toBe('USD')
+  })
+
+  it.each([NaN, Infinity])('normalises a non-finite floor (%s) to 0', async (floor) => {
+    updateSettings({ salary_floor: floor })
+    await flush()
+    reloadStore()
+    expect(getSettings().salary_floor).toBe(0)
+  })
+
+  it('backfills a store written before the intent keys existed', async () => {
+    // updateSettings ignores `undefined`, so it cannot simulate a missing
+    // key: delete the keys from the live settings and persist that, which
+    // is exactly the shape of a pre-upgrade store.
+    const raw = getSettings() as unknown as Record<string, unknown>
+    delete raw.target_titles
+    delete raw.salary_floor
+    delete raw.salary_currency
+    updateSettings({})
+    await flush()
+    reloadStore()
+    const s = getSettings()
+    expect(s.target_titles).toBe('')
+    expect(s.salary_floor).toBe(0)
+    expect(s.salary_currency).toBe('')
+  })
+
+  it('drops a non-string target_titles to empty', async () => {
+    updateSettings({ target_titles: 123 as never })
+    await flush()
+    reloadStore()
+    expect(getSettings().target_titles).toBe('')
   })
 })
 
