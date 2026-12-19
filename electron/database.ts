@@ -211,6 +211,11 @@ function defaultStore(): Store {
       passphrase: '',
       // P1.7 (BRIEF5 §4): fit threshold for auto document generation.
       auto_doc_min_fit: 40,
+      // The user's stated intent: roles aimed for and the pay floor.
+      // Empty/0 means unset and leaves every consumer's behaviour unchanged.
+      target_titles: '',
+      salary_floor: 0,
+      salary_currency: '',
       // How many automatic rebuilds one document gets (Settings >
       // Auto-queue). A store that predates the key falls back to the
       // documented default; see the normaliser in loadStore.
@@ -478,6 +483,25 @@ export function loadStore(): Store {
       store.settings.auto_doc_min_fit = 40
     } else if (store.settings.auto_doc_min_fit > 0 && store.settings.auto_doc_min_fit <= 1) {
       store.settings.auto_doc_min_fit = Math.round(store.settings.auto_doc_min_fit * 100)
+    }
+    // Career intent. Same stance as the other numeric settings: unreadable
+    // resolves to "off" (0 / '') rather than to a guess, because a floor the
+    // user never set must not start gating spend. A finite negative floor is
+    // clamped to 0; a non-3-letter currency is dropped to '' (country
+    // fallback at comparison time).
+    if (typeof store.settings.target_titles !== 'string') {
+      store.settings.target_titles = ''
+    }
+    if (typeof store.settings.salary_floor !== 'number' || !Number.isFinite(store.settings.salary_floor)) {
+      store.settings.salary_floor = 0
+    } else {
+      store.settings.salary_floor = Math.max(0, Math.round(store.settings.salary_floor))
+    }
+    if (
+      typeof store.settings.salary_currency !== 'string' ||
+      !/^[A-Z]{3}$/.test(store.settings.salary_currency)
+    ) {
+      store.settings.salary_currency = ''
     }
     // The automatic-rebuild budget per document. Same stance as the
     // provider call cap below: "unreadable" must never mean "unbounded"

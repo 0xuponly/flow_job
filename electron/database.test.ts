@@ -633,6 +633,36 @@ describe('reasoning effort defaults (Settings > Effort)', () => {
   })
 })
 
+describe('career intent settings', () => {
+  it('defaults to no intent, which turns every intent feature off', () => {
+    const s = getSettings()
+    expect(s.target_titles).toBe('')
+    expect(s.salary_floor).toBe(0)
+    expect(s.salary_currency).toBe('')
+  })
+
+  it('round-trips the intent keys through updateSettings', () => {
+    updateSettings({ target_titles: 'Staff Engineer\nEngineering Manager', salary_floor: 180000, salary_currency: 'USD' })
+    const s = getSettings()
+    expect(s.target_titles).toBe('Staff Engineer\nEngineering Manager')
+    expect(s.salary_floor).toBe(180000)
+    expect(s.salary_currency).toBe('USD')
+  })
+
+  it('normalises an unreadable floor to 0 and a bad currency to empty', async () => {
+    // updateSettings writes the raw values; normalisation happens on load.
+    // Flush the queued write first (delay 0 still runs on the promise
+    // chain), or the reload would read the pre-update file and this would
+    // pass without the normaliser doing anything.
+    updateSettings({ salary_floor: -5, salary_currency: 'dollars' })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    reloadStore()
+    const s = getSettings()
+    expect(s.salary_floor).toBe(0)
+    expect(s.salary_currency).toBe('')
+  })
+})
+
 describe('migrateLinkedInCompanyLocationV1', () => {
   it('splits the location out of a LinkedIn company imported before the og:title fix', () => {
     const { job } = createJob({

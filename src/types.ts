@@ -166,6 +166,15 @@ export interface Settings {
   // document generation + AI review once its fit score lands. No UI
   // writes it: it lived in the retired Scan tab "Auto-Queue" section.
   auto_doc_min_fit: number
+  // The roles the user is aiming for next, as free text (line/comma
+  // separated). Empty = no stated intent. Mirrors the main process.
+  target_titles: string
+  // Annual pay floor in salary_currency; 0 = unset (salary gate off).
+  // Only blocks AUTOMATIC tailoring, and only when the posting's top of
+  // range is explicitly below it. Mirrors the main process.
+  salary_floor: number
+  // ISO 4217 code for salary_floor; empty = the user's country's currency.
+  salary_currency: string
   /**
    * How many automatic rebuilds ONE document may receive before the app
    * stops retrying it on its own (Settings > Auto-queue). 0 turns the

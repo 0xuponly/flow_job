@@ -317,6 +317,23 @@ export interface Settings {
    */
   auto_doc_min_fit: number
   /**
+   * The roles the user is aiming for NEXT, as free text (one per line or
+   * comma separated). Read through `parseTargetTitles`
+   * (electron/careerIntent.ts) by the fit prompt; empty means "no stated
+   * intent", which leaves scoring exactly as it was.
+   */
+  target_titles: string
+  /**
+   * Annual pay floor in `salary_currency`. 0 = not set, which turns the
+   * automatic-tailoring salary gate off. Only an explicit "below" (the
+   * posting's top of range cannot reach it) blocks unattended tailoring;
+   * a posting with no salary, or in another currency, stays eligible.
+   * Manual presses are never gated.
+   */
+  salary_floor: number
+  /** ISO 4217 code the floor is stated in. Empty = the user's country's currency. */
+  salary_currency: string
+  /**
    * How many automatic rebuilds ONE document may receive.
    *
    * A document whose AI review scores below PASSING_REVIEW_SCORE is
