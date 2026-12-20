@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
-import { computeOutcomeStats, MIN_SAMPLE, type OutcomeStats, type Sample } from '../outcomeStats'
+import { computeOutcomeStats, type OutcomeStats, type Sample } from '../outcomeStats'
 import type { DashboardStats, FollowUp, Interview, Job } from '../types'
 
 export default function Dashboard() {
@@ -209,8 +209,8 @@ function MatchQualityTrendWidget({ jobs }: { jobs: Job[] }) {
 
 // Which kinds of applications get answers. The counts come from
 // computeOutcomeStats; this only decides what to show and in what order.
-// Rates are never colored: below MIN_SAMPLE a percentage is noise, and even
-// above it a green/red row would claim a significance the sample cannot back.
+// Rates are never colored: below the sample floor a percentage is noise, and
+// even above it a green/red row would claim a significance the sample cannot back.
 function WhatsWorkingWidget({ stats }: { stats: OutcomeStats }) {
   const dimensions: { title: string; samples: Sample[] }[] = [
     { title: 'Match grade', samples: stats.byGrade },
@@ -244,14 +244,14 @@ function WhatsWorkingWidget({ stats }: { stats: OutcomeStats }) {
           {nonEmpty.map((dim) => (
             <div key={dim.title}>
               <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>{dim.title}</div>
-              <table className="table" style={{ fontSize: 12 }}>
+              <table className="table" style={{ fontSize: 12 }} aria-label={dim.title}>
                 <thead>
                   <tr>
-                    <th>Bucket</th>
-                    <th>Applied</th>
-                    <th>Responded</th>
-                    <th>Interviews</th>
-                    <th>Interview rate</th>
+                    <th scope="col">Bucket</th>
+                    <th scope="col">Applied</th>
+                    <th scope="col">Responded</th>
+                    <th scope="col">Interviews</th>
+                    <th scope="col">Interview rate</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -267,8 +267,10 @@ function WhatsWorkingWidget({ stats }: { stats: OutcomeStats }) {
                 </tbody>
               </table>
               {/* Per table, not per card: one dimension can have a usable
-                  sample while another is still all dashes. */}
-              {dim.samples.every((s) => s.applied < MIN_SAMPLE) && (
+                  sample while another is still all dashes. Driven by the
+                  module's own null-rate rule rather than a second copy of
+                  the floor. */}
+              {dim.samples.every((s) => s.interviewRate == null) && (
                 <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
                   Not enough applications yet to compare
                 </div>

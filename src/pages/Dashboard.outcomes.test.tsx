@@ -67,7 +67,14 @@ beforeEach(() => {
     upcoming_interviews: 0
   })
   mockApi.listFollowUps.mockResolvedValue([])
-  mockApi.listInterviews.mockImplementation(async () => interviews)
+  // Mirror the main process: upcomingOnly keeps only interviews scheduled at
+  // or after now. Tests that want an interview to count in the card but not in
+  // the action items use a past date.
+  mockApi.listInterviews.mockImplementation(async (upcomingOnly?: boolean) => {
+    if (!upcomingOnly) return interviews
+    const now = new Date().toISOString()
+    return interviews.filter((i) => i.scheduled_at >= now)
+  })
   mockApi.listJobs.mockImplementation(async () => jobs)
   mockApi.listApplications.mockImplementation(async () => applications)
   // @ts-expect-error - partial Api mock for the bridge
@@ -101,7 +108,9 @@ describe('Dashboard "What\'s working" card', () => {
     const bJobs = Array.from({ length: 6 }, (_, i) => job({ id: i + 7, match_grade: 'B' }))
     jobs = [...sJobs, ...bJobs]
     applications = jobs.map((j) => app({ id: j.id, job_id: j.id }))
-    interviews = [interview({ id: 1, application_id: 1 })]
+    // Deliberately in the past: the action items (upcoming only) drop it, but
+    // the funnel must still count it - a completed interview is evidence.
+    interviews = [interview({ id: 1, application_id: 1, scheduled_at: '2020-01-01T00:00:00Z' })]
 
     await renderCard()
 
@@ -123,6 +132,10 @@ describe('Dashboard "What\'s working" card', () => {
     expect(screen.getByText('Match grade')).toBeInTheDocument()
     expect(screen.getByText('Source')).toBeInTheDocument()
     expect(screen.getByText('Salary band')).toBeInTheDocument()
+    // Each table is named for assistive tech.
+    for (const title of ['Match grade', 'Source', 'Salary band']) {
+      expect(screen.getByRole('table', { name: title })).toBeInTheDocument()
+    }
   })
 
   it('says there is nothing to compare yet with a handful of applications', async () => {
@@ -144,6 +157,22 @@ describe('Dashboard "What\'s working" card', () => {
 
     expect(rowsOf(tableFor('Match grade'))[0]).toEqual(['A', String(MIN_SAMPLE), '3', '3', '30%'])
     expect(screen.queryByText('Not enough applications yet to compare')).not.toBeInTheDocument()
+  })
+
+  it('prints interview rate, not response rate, when rejections outnumber interviews', async () => {
+    // 10 applied: 1 interviewed, 3 rejected without an interview, 6 silent.
+    // Interview rate = 1/10 = 10%; the response rate would be 4/10 = 40%.
+    jobs = [
+      job({ id: 1, match_grade: 'A', status: 'interviewing', response_at: 2 }),
+      ...[2, 3, 4].map((id) => job({ id, match_grade: 'A', status: 'rejected', response_at: 2 })),
+      ...[5, 6, 7, 8, 9, 10].map((id) => job({ id, match_grade: 'A' }))
+    ]
+    applications = jobs.map((j) => app({ id: j.id, job_id: j.id, status: j.status }))
+    interviews = [interview({ id: 1, application_id: 1 })]
+
+    await renderCard()
+
+    expect(rowsOf(tableFor('Match grade'))[0]).toEqual(['A', '10', '4', '1', '10%'])
   })
 
   it('sorts by interview rate desc and puts the below-floor buckets last by N', async () => {
