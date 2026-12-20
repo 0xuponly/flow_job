@@ -812,3 +812,21 @@ describe('SettingsPage Career goals', () => {
     expect(vi.mocked(api.updateSettings).mock.calls[0][0]).toMatchObject({ salary_floor: 0 })
   })
 })
+
+describe('SettingsPage profile country', () => {
+  it('saves the country through the Profile Save button', async () => {
+    // user_country is not decoration: it is the default country for
+    // location formatting and the currency the salary floor falls back to.
+    // The field was removed once, which made the fallback silently USD for
+    // everyone; this pins the input to the same update()/save path as the
+    // other profile fields.
+    vi.mocked(api.getSettings).mockResolvedValue({ ...baseSettings } as never)
+    vi.mocked(api.updateSettings).mockClear()
+    render(<SettingsPage />)
+    const country = await screen.findByLabelText(/^Country$/i)
+    fireEvent.change(country, { target: { value: 'Canada' } })
+    fireEvent.click(screen.getByRole('button', { name: /Save settings/i }))
+    await waitFor(() => expect(api.updateSettings).toHaveBeenCalled())
+    expect(vi.mocked(api.updateSettings).mock.calls[0][0]).toMatchObject({ user_country: 'Canada' })
+  })
+})

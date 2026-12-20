@@ -29,7 +29,7 @@ vi.mock('electron', () => ({
 // Load the database AFTER the electron override above is in place.
 import { existsSync, unlinkSync, mkdirSync, readFileSync } from 'fs'
 import { join } from 'path'
-import { createJob, updateJob, getJob, listJobs, reloadStore, flushStore, getSettings, updateSettings, resetSettings, addAIQueueItem, updateAIQueueItem, getAIQueue, clearAIQueue, dedupeAIQueueItems, createDocument, deleteDocument, listJobDocuments, bumpDocumentAutoRegenAttempts, getDocumentAutoRegenAttempts, recomputeJobStatusFromDocs, updateDocumentVerification, migrateLinkedInCompanyLocationV1, migrateFabricatedScoresV1 } from './database'
+import { createJob, updateJob, getJob, listJobs, reloadStore, flushStore, getSettings, updateSettings, resetSettings, addAIQueueItem, updateAIQueueItem, getAIQueue, clearAIQueue, dedupeAIQueueItems, createDocument, deleteDocument, listJobDocuments, bumpDocumentAutoRegenAttempts, getDocumentAutoRegenAttempts, recomputeJobStatusFromDocs, updateDocumentVerification, migrateLinkedInCompanyLocationV1, migrateFabricatedScoresV1, bumpCvVersion } from './database'
 import { DEFAULT_SCAN_MIN_MATCH } from './jobSearch'
 import { DEFAULT_EFFORT_DEFAULTS } from '../src/reasoningEffort'
 import { PASSING_REVIEW_SCORE } from './types'
@@ -706,33 +706,32 @@ describe('career intent settings', () => {
     expect(getSettings().target_titles).toBe('')
   })
 
-  it('bumps cv_version when target_titles changes, so persisted fit scores re-seed', () => {
-    const before = getSettings().cv_version ?? 0
-    updateSettings({ target_titles: 'Staff Engineer' })
-    expect(getSettings().cv_version).toBe(before + 1)
-  })
-
-  it('bumps cv_version for floor and currency edits too', () => {
-    let before = getSettings().cv_version ?? 0
-    updateSettings({ salary_floor: 150000 })
-    expect(getSettings().cv_version).toBe(before + 1)
-    before = getSettings().cv_version ?? 0
-    updateSettings({ salary_currency: 'EUR' })
-    expect(getSettings().cv_version).toBe(before + 1)
-  })
-
-  it('does not bump cv_version when the intent value is unchanged', () => {
-    updateSettings({ target_titles: 'Staff Engineer' })
-    const before = getSettings().cv_version
-    updateSettings({ target_titles: 'Staff Engineer' })
-    expect(getSettings().cv_version).toBe(before)
-  })
-
-  it('does not bump cv_version for an unrelated setting', () => {
-    updateSettings({ target_titles: 'Staff Engineer' })
-    const before = getSettings().cv_version
-    updateSettings({ scan_min_match: 0.5 })
-    expect(getSettings().cv_version).toBe(before)
+  it('leaves cv_version and the Clear-queue tombstone untouched when intent changes', () => {
+    // Intent edits change how FUTURE scores are judged, never the verdicts
+    // already stored: re-scoring is an explicit user action (Recompute
+    // Fit), not a side effect of saving a goal. The tombstone is the other
+    // half of the same promise - it records a Clear press, and editing a
+    // goal has no business undoing it.
+    createJob(baseInput)
+    // A fresh store has no cv_version until something writes one, so give
+    // it a real value first - comparing undefined to undefined would pass
+    // without proving anything.
+    bumpCvVersion()
+    clearAIQueue()
+    const before = getSettings()
+    updateSettings({
+      target_titles: 'Staff Engineer',
+      salary_floor: 150000,
+      salary_currency: 'EUR'
+    })
+    const after = getSettings()
+    expect(typeof before.cv_version).toBe('number')
+    expect(after.cv_version).toBe(before.cv_version)
+    expect(after.queue_cleared_at).toBe(before.queue_cleared_at)
+    expect(after.queue_cleared_max_job_id).toBe(before.queue_cleared_max_job_id)
+    // Not vacuous: the clear really wrote a tombstone for the job above.
+    expect(after.queue_cleared_at).toBeGreaterThan(0)
+    expect(after.queue_cleared_max_job_id).toBeGreaterThan(0)
   })
 })
 

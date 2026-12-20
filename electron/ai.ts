@@ -17,6 +17,7 @@ import {
 import { randomUUID } from 'crypto'
 import type { ApiModelConfig, FitBreakdown, Job, KeywordCategory, KeywordEntry, KeywordResult, KeywordSource, RuleCheck, TailorRequest, TailorResult, VerificationResult } from './types'
 import { PASSING_REVIEW_SCORE } from './types'
+import type { CareerGoals } from './careerIntent'
 import { createDocument, getJob, replaceDocumentContent } from './database'
 import { readFileSync } from 'fs'
 import { join } from 'path'
@@ -2566,7 +2567,7 @@ export async function scoreJobFit(input: {
   /** The posting's normalized annual pay, when it stated one. */
   salaryRange?: string | null
   /** The user's stated intent; absent/empty leaves the prompt unchanged. */
-  goals?: { targetTitles: string[]; salaryFloor: number; salaryCurrency: string }
+  goals?: CareerGoals
 }, signal?: AbortSignal, opts?: AiCallOptions): Promise<JobFitResult> {
   const cvEduLevel = extractEducationLevel(input.baseCv)
   const cvYears = extractYearsExperience(input.baseCv)

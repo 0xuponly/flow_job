@@ -962,6 +962,19 @@ export default function SettingsPage() {
                   placeholder="Add a location (e.g. London, Remote)"
                 />
               </div>
+              <div className="form-group">
+                <label htmlFor="user-country">Country</label>
+                <input
+                  id="user-country"
+                  value={settings.user_country ?? ''}
+                  onChange={(e) => update('user_country', e.target.value)}
+                  placeholder="e.g. Canada"
+                />
+                <p style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
+                  Used as the default country for locations, and as the salary currency when
+                  Currency is left blank.
+                </p>
+              </div>
             </div>
           </div>
 
@@ -1028,7 +1041,8 @@ export default function SettingsPage() {
               </p>
             </div>
             <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: 0 }}>
-              Saving re-scores your jobs against these goals.
+              New scores weigh these goals. Existing scores keep their old verdict until you
+              recompute them (Recompute Fit on a job).
             </p>
           </div>
 
