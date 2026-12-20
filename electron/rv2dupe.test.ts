@@ -1250,13 +1250,17 @@ describe('5. the five previously-fixed defects are still fixed', () => {
     // Then (+17) when the rebuild cap became a setting and every failing
     // review started logging its score. Same cross-check, same answer:
     // no call site added, removed or reclassified.
+    //
+    // And back (-19) when the follow-up response stamp was deleted: a
+    // follow-up is the user nudging the employer, not the employer
+    // answering. Same cross-check, same answer again.
     expect(rows.filter((r) => r.manual).map((r) => `${r.where}:${r.line}`).sort()).toEqual([
       'electron/aiQueue.ts:1176',
       'electron/aiQueue.ts:1178',
-      'electron/main.ts:1029',
+      'electron/main.ts:1010',
       'electron/main.ts:723',
       'electron/main.ts:764',
-      'electron/main.ts:974'
+      'electron/main.ts:955'
     ])
     expect(rows.filter((r) => !r.manual).map((r) => `${r.where}:${r.line}`).sort()).toEqual([
       'electron/aiQueue.ts:1035',
@@ -1267,7 +1271,7 @@ describe('5. the five previously-fixed defects are still fixed', () => {
       'electron/fitAutoScore.ts:191',
       'electron/fitScorer.ts:137',
       'electron/main.ts:746',
-      'electron/main.ts:994'
+      'electron/main.ts:975'
     ])
 
     // Polarity, checked against the source rather than the table: each

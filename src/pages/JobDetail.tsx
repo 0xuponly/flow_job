@@ -59,6 +59,50 @@ function docLabel(doc: Document): string {
   return `${doc.type === 'cv' ? 'CV' : 'Cover letter'} #${doc.id}`
 }
 
+// What an employer's answer does to the pipeline. `screen` means a human
+// answered but nothing is scheduled yet, which is exactly the `follow_up`
+// state (we are waiting on them); the rest name themselves. There is no
+// "no answer yet" entry on purpose: opening this modal is the user saying
+// an answer arrived, so the kind is the one thing the form must ask.
+const KIND_TO_STATUS = {
+  rejected: 'rejected',
+  screen: 'follow_up',
+  interview: 'interviewing',
+  offer: 'offer'
+} as const
+
+type ResponseKind = keyof typeof KIND_TO_STATUS
+
+const RESPONSE_KIND_LABELS: Record<ResponseKind, string> = {
+  rejected: 'Rejected',
+  screen: 'Screen or recruiter call',
+  interview: 'Interview',
+  offer: 'Offer'
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0')
+}
+
+// <input type="date"> / <input type="datetime-local"> speak LOCAL wall-clock
+// strings. toISOString() would shift the value across midnight for anyone
+// not on UTC, so the controls are filled from local fields instead.
+function localDateValue(d: Date): string {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+}
+
+function localDateTimeValue(d: Date): string {
+  return `${localDateValue(d)}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+}
+
+// A date input is a local calendar day, so it is parsed as local midnight.
+// `new Date('YYYY-MM-DD')` is UTC and would render as the previous day for
+// users west of it. A cleared field falls back to now: the date is optional,
+// but the response timestamp is the point of the form.
+function dateInputToMs(value: string): number {
+  return value ? new Date(`${value}T00:00:00`).getTime() : Date.now()
+}
+
 export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJobIds, onNavigateSibling }: Props) {
   const [application, setApplication] = useState<Application | null>(null)
   const [documents, setDocuments] = useState<Document[]>([])
@@ -74,6 +118,16 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
   const [applyMethod, setApplyMethod] = useState('Email')
   const [contactEmail, setContactEmail] = useState('')
   const [contactName, setContactName] = useState('')
+  // Record-response form. Local state, like the apply modal: the writes go
+  // through the existing IPC calls, and `load()` re-reads the result.
+  const [showResponse, setShowResponse] = useState(false)
+  const [responseKind, setResponseKind] = useState<ResponseKind>('screen')
+  const [responseDate, setResponseDate] = useState(localDateValue(new Date()))
+  const [responseNote, setResponseNote] = useState('')
+  // The interview's own clock, separate from the response date: the answer
+  // arrives today, the interview may be next week.
+  const [interviewAt, setInterviewAt] = useState(localDateTimeValue(new Date()))
+  const [savingResponse, setSavingResponse] = useState(false)
   const [editing, setEditing] = useState(false)
   const [editTitle, setEditTitle] = useState(job.title)
   const [editCompany, setEditCompany] = useState(job.company)
@@ -656,6 +710,61 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
     onUpdate(updated)
     setShowApply(false)
     await load()
+  }
+
+  // Reset the form each time it opens: the defaults are "today"/"now", and a
+  // second response must not inherit the first one's note or interview slot.
+  function openResponseModal() {
+    const now = new Date()
+    setResponseKind('screen')
+    setResponseDate(localDateValue(now))
+    setResponseNote('')
+    setInterviewAt(localDateTimeValue(now))
+    setShowResponse(true)
+  }
+
+  async function handleRecordResponse() {
+    if (savingResponse) return
+    setSavingResponse(true)
+    try {
+      const status = KIND_TO_STATUS[responseKind]
+      const at = dateInputToMs(responseDate)
+      // Status and response time are two writes because they are two facts:
+      // where the pipeline stands, and when the employer first answered. The
+      // funnel reads response_at, so the status alone would leave it blind.
+      await api.updateJob(job.id, { status })
+      await api.queueMarkResponse(job.id, at)
+      const app = await api.getOrCreateApplication(job.id)
+      await api.updateApplication(app.id, {
+        status,
+        // Appended, never replaced: the application's notes are the running
+        // history and the apply step may already have written to them.
+        notes: responseNote ? `${app.notes ? `${app.notes}\n` : ''}${responseNote}` : app.notes
+      })
+      if (responseKind === 'interview') {
+        const scheduledAt = interviewAt ? new Date(interviewAt) : new Date()
+        await api.createInterview(
+          app.id,
+          scheduledAt.toISOString(),
+          'video',
+          60,
+          undefined,
+          undefined,
+          responseNote || undefined
+        )
+      }
+      setShowResponse(false)
+      await load()
+    } catch (err) {
+      reportFailure({
+        source: 'app',
+        message: `Failed to record response: ${err instanceof Error ? err.message : 'Unknown error'}`,
+        fullMessage: errorText(err),
+        job: jobContext(currentJob)
+      })
+    } finally {
+      setSavingResponse(false)
+    }
   }
 
   const [statusBusy, setStatusBusy] = useState(false)
@@ -1489,6 +1598,25 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
                 </button>
               </>
             )}
+            {/* response_at is the funnel's raw material; showing it here is
+                the only place a person can see that the answer was recorded. */}
+            {currentJob.response_at != null && (
+              <p style={{ fontSize: 13, marginTop: 6 }}>
+                Response received {new Date(currentJob.response_at).toLocaleDateString()}
+              </p>
+            )}
+            {/* Reachable while waiting on the employer (applied / follow-up)
+                so a screen can be followed by an interview. Once the pipeline
+                is past that, the response is already known. */}
+            {(job.status === 'applied' || job.status === 'follow_up') && (
+              <button
+                className="btn btn-secondary btn-sm"
+                style={{ marginTop: 8 }}
+                onClick={openResponseModal}
+              >
+                Record response
+              </button>
+            )}
           </div>
 
           <div className="card">
@@ -1529,11 +1657,63 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
           <label>Contact name</label>
           <input value={contactName} onChange={(e) => setContactName(e.target.value)} />
         </div>
-        {job.status === 'applied' && job.response_at == null && (
-          <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
-            Marks first response received.
-          </p>
+      </Modal>
+
+      <Modal
+        open={showResponse}
+        title="Record response"
+        onClose={() => setShowResponse(false)}
+        actions={
+          <>
+            <button className="btn btn-secondary" onClick={() => setShowResponse(false)}>Cancel</button>
+            <button className="btn btn-primary" onClick={handleRecordResponse} disabled={savingResponse}>
+              {savingResponse ? 'Saving…' : 'Save response'}
+            </button>
+          </>
+        }
+      >
+        <div className="form-group">
+          <label>Response</label>
+          <select
+            aria-label="Response kind"
+            value={responseKind}
+            onChange={(e) => setResponseKind(e.target.value as ResponseKind)}
+          >
+            {(Object.keys(KIND_TO_STATUS) as ResponseKind[]).map((kind) => (
+              <option key={kind} value={kind}>{RESPONSE_KIND_LABELS[kind]}</option>
+            ))}
+          </select>
+        </div>
+        <div className="form-group">
+          <label>Response date</label>
+          <input
+            type="date"
+            aria-label="Response date"
+            value={responseDate}
+            onChange={(e) => setResponseDate(e.target.value)}
+          />
+        </div>
+        {responseKind === 'interview' && (
+          <div className="form-group">
+            <label>Interview time</label>
+            <input
+              type="datetime-local"
+              aria-label="Interview time"
+              value={interviewAt}
+              onChange={(e) => setInterviewAt(e.target.value)}
+            />
+          </div>
         )}
+        <div className="form-group">
+          <label>Note</label>
+          <textarea
+            aria-label="Response note"
+            rows={3}
+            value={responseNote}
+            onChange={(e) => setResponseNote(e.target.value)}
+            placeholder="What did they say? (optional)"
+          />
+        </div>
       </Modal>
 
       <Modal
