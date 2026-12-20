@@ -2009,6 +2009,19 @@ export function updateSettings(partial: Partial<Settings>): Settings {
     }
   }
   const s = loadStore()
+  // An intent edit changes what every persisted fit score MEANS, so it
+  // invalidates them: bumping cv_version is what makes
+  // `hasCurrentFitVerdict` go false and the fit re-seeder pick the jobs up
+  // again. Deliberately NOT `bumpCvVersion()`: that also retires the
+  // "Clear queue" tombstone, and an intent edit has no business undoing a
+  // Clear press.
+  const intentKeys = ['target_titles', 'salary_floor', 'salary_currency'] as const
+  const intentChanged = intentKeys.some(
+    (key) => partial[key] !== undefined && partial[key] !== s.settings[key]
+  )
+  if (intentChanged) {
+    s.settings.cv_version = (typeof s.settings.cv_version === 'number' ? s.settings.cv_version : 0) + 1
+  }
   for (const [key, value] of Object.entries(partial)) {
     if (value !== undefined) {
       s.settings[key] = value

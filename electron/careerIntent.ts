@@ -242,3 +242,30 @@ export function floorCurrencyFor(settings: { salary_currency: string; user_count
   const country = canonicalizeCountry(settings.user_country || '')
   return (country && COUNTRY_TO_CURRENCY[country]) || 'USD'
 }
+
+export interface CareerGoals {
+  targetTitles: string[]
+  salaryFloor: number
+  salaryCurrency: string
+}
+
+/**
+ * The stored intent in the shape the fit prompt consumes.
+ *
+ * One helper for every scoring path (scan, queue, background) so they can
+ * never disagree about what the user asked for - the scan and the queue
+ * score the same job, and a divergent reading of the settings would make
+ * the same posting score differently depending on which path saw it.
+ */
+export function careerGoalsFromSettings(settings: {
+  target_titles?: string
+  salary_floor?: number
+  salary_currency: string
+  user_country: string
+}): CareerGoals {
+  return {
+    targetTitles: parseTargetTitles(settings.target_titles ?? ''),
+    salaryFloor: settings.salary_floor ?? 0,
+    salaryCurrency: floorCurrencyFor(settings)
+  }
+}

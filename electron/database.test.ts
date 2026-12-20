@@ -705,6 +705,35 @@ describe('career intent settings', () => {
     reloadStore()
     expect(getSettings().target_titles).toBe('')
   })
+
+  it('bumps cv_version when target_titles changes, so persisted fit scores re-seed', () => {
+    const before = getSettings().cv_version ?? 0
+    updateSettings({ target_titles: 'Staff Engineer' })
+    expect(getSettings().cv_version).toBe(before + 1)
+  })
+
+  it('bumps cv_version for floor and currency edits too', () => {
+    let before = getSettings().cv_version ?? 0
+    updateSettings({ salary_floor: 150000 })
+    expect(getSettings().cv_version).toBe(before + 1)
+    before = getSettings().cv_version ?? 0
+    updateSettings({ salary_currency: 'EUR' })
+    expect(getSettings().cv_version).toBe(before + 1)
+  })
+
+  it('does not bump cv_version when the intent value is unchanged', () => {
+    updateSettings({ target_titles: 'Staff Engineer' })
+    const before = getSettings().cv_version
+    updateSettings({ target_titles: 'Staff Engineer' })
+    expect(getSettings().cv_version).toBe(before)
+  })
+
+  it('does not bump cv_version for an unrelated setting', () => {
+    updateSettings({ target_titles: 'Staff Engineer' })
+    const before = getSettings().cv_version
+    updateSettings({ scan_min_match: 0.5 })
+    expect(getSettings().cv_version).toBe(before)
+  })
 })
 
 describe('migrateLinkedInCompanyLocationV1', () => {

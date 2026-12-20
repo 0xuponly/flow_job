@@ -2582,10 +2582,11 @@ export async function scoreJobFit(input: {
 CANDIDATE GOALS (when provided):
 - Weigh these AFTER the must-have requirements: a role that is a credible next step toward the target titles, at or near the pay floor, is a better match for THIS candidate than one that is not.
 - A role clearly outside the target titles or clearly below the pay floor should score lower - but do not turn a strong match into a poor one on pay alone when the posting states no salary.
+- Compare pay only when the posting salary is in the same currency as the floor: there is no FX conversion.
 ` : ''
   const goalsContext = hasGoals ? `CANDIDATE GOALS:
 - Target roles: ${targetTitles.join(', ') || '(not stated)'}
-- Salary floor: ${salaryFloor > 0 ? `${salaryCurrency} ${salaryFloor.toLocaleString('en-US')}/year` : '(not stated)'}
+- Salary floor: ${salaryFloor > 0 ? `${salaryCurrency ? `${salaryCurrency} ` : ''}${salaryFloor.toLocaleString('en-US')}/year` : '(not stated)'}
 - Posting salary: ${input.salaryRange || '(not stated)'}
 
 ` : ''

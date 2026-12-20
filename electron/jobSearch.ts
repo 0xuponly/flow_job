@@ -20,6 +20,7 @@ const log = createLogger('scanner')
 import { closeCamoufox, paginateHtmlViaBrowser } from './browserScraper'
 import { fetchPageHtml, fetchSitemapText, extractSitemapUrls } from './netUtils'
 import { scoreJobFit } from './ai'
+import { careerGoalsFromSettings, type CareerGoals } from './careerIntent'
 import { scoreCompatibility } from './fitHeuristic'
 export { scoreCompatibility } from './fitHeuristic'
 import type { CreateJobInput, Job, LocationPick, ScanFilters, WorkType } from './types'
@@ -619,7 +620,7 @@ function matchesLocation(jobLocation: string | null, filterLocation: string): bo
 
 const scoreLimiter = createLimiter<unknown>(LLM_SCAN_CONCURRENCY)
 
-async function fetchAndScore(url: string, baseCv: string, minMatch: number, seenUrlsSet: Set<string>, scanSeenUrlsSet: Set<string>, workType: WorkType, filterLocation: string | undefined, signal: AbortSignal | undefined): Promise<{ action: 'added' | 'skipped' | 'incompatible' | 'error'; job?: Job; reason?: string; belowFloor?: boolean }> {
+async function fetchAndScore(url: string, baseCv: string, minMatch: number, goals: CareerGoals, seenUrlsSet: Set<string>, scanSeenUrlsSet: Set<string>, workType: WorkType, filterLocation: string | undefined, signal: AbortSignal | undefined): Promise<{ action: 'added' | 'skipped' | 'incompatible' | 'error'; job?: Job; reason?: string; belowFloor?: boolean }> {
   const dk = dedupKey(url)
   if (seenUrlsSet.has(dk)) return { action: 'skipped', reason: 'Already in database' }
 
@@ -691,7 +692,9 @@ async function fetchAndScore(url: string, baseCv: string, minMatch: number, seen
       description: input.description || null,
       requirements: input.requirements || null,
       location: input.location || null,
-      baseCv
+      baseCv,
+      salaryRange: input.salary_range,
+      goals
     }, signal), signal)) as Awaited<ReturnType<typeof scoreJobFit>>
     if (process.env.FLOW_JOB_SCAN_TIMING) {
       log.info(`stage=llm-score source=${fit.source} score=${fit.score?.toFixed(3)} ms=${Date.now() - tLlm0}`)
@@ -713,6 +716,8 @@ async function fetchAndScore(url: string, baseCv: string, minMatch: number, seen
   }
 
   if (fit.source === 'llm' && fit.score < 0.3) {
+    // Intent is a soft weight inside the prompt, not a new filter: this
+    // <0.3 drop stays the scan's existing policy.
     // Low-Fit per the user's threshold — same cut-off the rest of the app
     // uses (JobsPage fit label, deleted_jobs blacklist). Heuristic
     // fallbacks stay eligible so a misconfigured LLM doesn't silently
@@ -827,6 +832,9 @@ export async function scanAllBoards(
   // every call, and a threshold that moved mid-scan would let the same
   // listing pass on one board and fail on another.
   const minMatch = resolveScanMinMatch(settings.scan_min_match)
+  // Resolved once per run, like minMatch: the scan and the queue must read
+  // the same intent, and a settings edit mid-scan should not split a run.
+  const careerGoals = careerGoalsFromSettings(settings)
 
   const existingJobs = listJobs()
   const seenUrls = new Set(getSeenUrls().map(dedupKey))
@@ -1239,7 +1247,7 @@ export async function scanAllBoards(
           Promise.allSettled(
             batch.map(async (l) => {
               progress(`Scraping ${board.name}${locTag} — ${decodeEntities(l.company || l.title || l.url)}`)
-              return fetchAndScore(l.url, baseCv, minMatch, seenUrls, scanSeenUrls, workType, location, signal)
+              return fetchAndScore(l.url, baseCv, minMatch, careerGoals, seenUrls, scanSeenUrls, workType, location, signal)
             })
           ),
           abortPromise(signal).then(() => null),

@@ -317,8 +317,26 @@ describe('scoreJobFit career intent in the prompt', () => {
 
     const body = sentPrompt(fetchMock, 0)
     expect(body.messages[1].content).toContain('Staff Engineer')
+    expect(body.messages[1].content).toContain('USD 100,000/year')
     expect(body.messages[1].content).toContain('$120,000 - $150,000')
     expect(body.messages[0].content).toContain('CANDIDATE GOALS')
+  })
+
+  it('formats the floor without a leading space when no currency is set', async () => {
+    stubOneModel()
+    const fetchMock = okFetch()
+
+    await scoreJobFit({
+      title: 'Senior Engineer',
+      description: 'JD',
+      requirements: null,
+      baseCv: 'CV',
+      goals: { targetTitles: [], salaryFloor: 100000, salaryCurrency: '' }
+    })
+
+    const content = sentPrompt(fetchMock, 0).messages[1].content
+    expect(content).toContain('- Salary floor: 100,000/year')
+    expect(content).not.toContain('- Salary floor:  100,000/year')
   })
 
   it('sends no goals section when the user has stated none', async () => {

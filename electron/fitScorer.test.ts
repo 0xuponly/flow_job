@@ -79,6 +79,7 @@ const fakeJob = {
   description: 'JD',
   requirements: null,
   location: 'Remote',
+  salary_range: '$120,000 - $150,000',
   score: null,
   fit_score_version: null,
   fit_source: null,
@@ -135,7 +136,14 @@ describe('scoreOneJobInBackground no-CV path (regression: no 0.31 fallback)', ()
 describe('scoreOneJobInBackground LLM-success path', () => {
   it('persists the LLM score with fit_source=llm when scoreJobFit returns llm', async () => {
     mockedGetJob.mockReturnValue(fakeJob)
-    mockedGetSettings.mockReturnValue({ base_cv: 'a CV', cv_version: 4 } as any)
+    mockedGetSettings.mockReturnValue({
+      base_cv: 'a CV',
+      cv_version: 4,
+      target_titles: 'Staff Engineer',
+      salary_floor: 100000,
+      salary_currency: '',
+      user_country: 'Canada'
+    } as any)
     mockedScore.mockResolvedValue({
       score: 0.8,
       rationale: 'Strong match.',
@@ -147,6 +155,16 @@ describe('scoreOneJobInBackground LLM-success path', () => {
 
     const result = await scoreOneJobInBackground(7)
 
+    // The scan path and the queue path must ask the same question: the
+    // posting's pay and the user's stated intent travel with every score.
+    expect(mockedScore).toHaveBeenCalledWith(
+      expect.objectContaining({
+        salaryRange: '$120,000 - $150,000',
+        goals: { targetTitles: ['Staff Engineer'], salaryFloor: 100000, salaryCurrency: 'CAD' }
+      }),
+      undefined,
+      undefined
+    )
     expect(mockedUpdate).toHaveBeenCalledWith(7, {
       score: 0.8,
       fit_rationale: 'Strong match.',

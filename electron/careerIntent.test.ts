@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { floorCurrencyFor, parseTargetTitles, parseAnnualSalaryRange, salaryFloorVerdict } from './careerIntent'
+import { careerGoalsFromSettings, floorCurrencyFor, parseTargetTitles, parseAnnualSalaryRange, salaryFloorVerdict } from './careerIntent'
 
 describe('parseTargetTitles', () => {
   it('splits lines and commas, trims, dedupes case-insensitively', () => {
@@ -108,5 +108,29 @@ describe('floorCurrencyFor', () => {
   })
   it('falls back to USD when the country is unknown', () => {
     expect(floorCurrencyFor({ salary_currency: '', user_country: '' })).toBe('USD')
+  })
+})
+
+describe('careerGoalsFromSettings', () => {
+  it('reads the stored intent into the fit prompt shape', () => {
+    expect(careerGoalsFromSettings({
+      target_titles: 'Staff Engineer, Engineering Manager',
+      salary_floor: 120000,
+      salary_currency: '',
+      user_country: 'Canada'
+    })).toEqual({
+      targetTitles: ['Staff Engineer', 'Engineering Manager'],
+      salaryFloor: 120000,
+      salaryCurrency: 'CAD'
+    })
+  })
+
+  it('is empty when the user has stated nothing', () => {
+    expect(careerGoalsFromSettings({
+      target_titles: '',
+      salary_floor: 0,
+      salary_currency: '',
+      user_country: ''
+    })).toEqual({ targetTitles: [], salaryFloor: 0, salaryCurrency: 'USD' })
   })
 })
