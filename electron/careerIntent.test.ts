@@ -51,4 +51,42 @@ describe('salaryFloorVerdict', () => {
   it('falls back to the location currency when the string has none', () => {
     expect(salaryFloorVerdict('$90,000 - $110,000', 100000, 'CAD', 'Toronto, Canada')).toBe('meets')
   })
+
+  // Location shapes as formatLocation actually stores them. A bare `$`
+  // must pick up the location's currency, and a 2-letter REGION must not
+  // be mistaken for a country (CA is California here, not Canada).
+  it('reads Canadian region shapes as CAD', () => {
+    const pay = '$90,000 - $110,000'
+    expect(salaryFloorVerdict(pay, 100000, 'CAD', 'Toronto, ON')).toBe('meets')
+    expect(salaryFloorVerdict(pay, 100000, 'CAD', 'Toronto, ON, CA')).toBe('meets')
+    expect(salaryFloorVerdict(pay, 100000, 'CAD', 'Vancouver, BC')).toBe('meets')
+    expect(salaryFloorVerdict(pay, 100000, 'CAD', 'Toronto, Canada')).toBe('meets')
+  })
+  it('reads US region shapes as USD', () => {
+    const pay = '$90,000 - $110,000'
+    expect(salaryFloorVerdict(pay, 100000, 'USD', 'San Francisco, CA')).toBe('meets')
+    expect(salaryFloorVerdict(pay, 100000, 'USD', 'Denver, CO')).toBe('meets')
+    expect(salaryFloorVerdict(pay, 100000, 'USD', 'San Francisco, CA, US')).toBe('meets')
+  })
+
+  // Boundary cases.
+  it('treats a floor of 0 (or less) as no gate', () => {
+    expect(salaryFloorVerdict('$90,000', 0, 'USD')).toBe('unknown')
+    expect(salaryFloorVerdict('$90,000', -1, 'USD')).toBe('unknown')
+  })
+  it('meets when the top equals the floor exactly', () => {
+    expect(salaryFloorVerdict('$80,000 - $100,000', 100000, 'USD')).toBe('meets')
+  })
+  it('lets an explicit ISO code or symbol beat the location', () => {
+    expect(salaryFloorVerdict('€90,000 - €110,000', 100000, 'EUR', 'Toronto, ON')).toBe('meets')
+  })
+  it('is unknown when neither the salary nor the location names a currency', () => {
+    expect(salaryFloorVerdict('90,000 - 110,000', 100000, 'USD')).toBe('unknown')
+  })
+  it('treats a zero salary as unknown', () => {
+    expect(salaryFloorVerdict('$0', 100000, 'USD')).toBe('unknown')
+  })
+  it('is unknown when the floor currency was never resolved', () => {
+    expect(salaryFloorVerdict('$90,000 - $110,000', 100000, '')).toBe('unknown')
+  })
 })
