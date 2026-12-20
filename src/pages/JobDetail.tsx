@@ -127,6 +127,10 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
   // The pasted email is kept only so the textarea stays a textarea (the user
   // can fix a typo); the form's real state is the kind and note it seeds.
   const [pastedEmail, setPastedEmail] = useState('')
+  // The note value the last paste wrote. A later paste may replace the note
+  // only while it is still empty or still exactly this value - once the user
+  // edits it, the note is theirs.
+  const lastPrefillNote = useRef<string | null>(null)
   // The interview's own clock, separate from the response date: the answer
   // arrives today, the interview may be next week.
   const [interviewAt, setInterviewAt] = useState(defaultInterviewTime())
@@ -725,18 +729,25 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
     setResponseNote('')
     setInterviewAt(defaultInterviewTime())
     setPastedEmail('')
+    lastPrefillNote.current = null
     setShowResponse(true)
   }
 
   // Paste-to-prefill: the email seeds the kind and the note, and nothing
   // more. It is not a lock - the select and the note stay ordinary inputs,
-  // and the last edit (by the user or by a re-paste) wins. A text with no
-  // recognizable kind leaves the select alone rather than guessing 'screen'.
+  // and the last edit wins. A text with no recognizable kind leaves the
+  // select alone rather than guessing 'screen'.
   function handleEmailChange(text: string) {
     setPastedEmail(text)
     const prefill = prefillFromEmail(text)
     if (prefill.kind) setResponseKind(prefill.kind)
-    setResponseNote(prefill.note)
+    // Only replace a note the prefill itself wrote (or an empty one). A
+    // hand-typed or hand-edited note is the user's work, and touching the
+    // email field again must not silently discard it.
+    if (responseNote === '' || responseNote === lastPrefillNote.current) {
+      lastPrefillNote.current = prefill.note
+      setResponseNote(prefill.note)
+    }
   }
 
   async function handleRecordResponse() {

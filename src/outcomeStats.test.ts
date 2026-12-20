@@ -147,6 +147,18 @@ describe('prefillFromEmail', () => {
     expect(prefillFromEmail('Unfortunately, we cannot offer you the job.').kind).toBe('rejected')
   })
 
+  it('reads a polite "unable to offer" as a rejection', () => {
+    // The offer word is present, but the sentence is a no. Without the
+    // negative-context guard this seeded the form with 'offer' - the
+    // worst direction to be wrong in, since it is the most consequential
+    // kind to record by accident.
+    expect(prefillFromEmail('We are unable to offer you the position at this time.').kind).toBe('rejected')
+  })
+
+  it('reads a regretful "cannot offer" as a rejection', () => {
+    expect(prefillFromEmail('We regret that we cannot offer you the role.').kind).toBe('rejected')
+  })
+
   it('reads a rejection that also mentions an interview as a rejection', () => {
     // "Thank you for interviewing" would otherwise match the interview cue.
     expect(
@@ -167,16 +179,41 @@ describe('prefillFromEmail', () => {
     expect(prefillFromEmail('  Thanks for\n\n applying.  ').note).toBe('Thanks for applying.')
   })
 
-  it('caps the note at the first 200 characters with an ellipsis', () => {
+  it('caps the note at 200 characters including the ellipsis', () => {
+    // PREFILL_NOTE_MAX is a maximum, so the marker comes out of the budget
+    // rather than making the note 201 chars.
+    const r = prefillFromEmail('z'.repeat(201))
+    expect(r.note).toHaveLength(200)
+    expect(r.note).toBe(`${'z'.repeat(199)}…`)
+  })
+
+  it('does not add an ellipsis at exactly the cap', () => {
+    const exact = 'y'.repeat(200)
+    expect(prefillFromEmail(exact).note).toBe(exact)
+  })
+
+  it('keeps the opening of a long email as the note', () => {
     const body = 'x'.repeat(300)
     const r = prefillFromEmail(`Dear candidate,\n\n${body}`)
     const collapsed = `Dear candidate, ${body}`
-    expect(r.note.slice(0, 200)).toBe(collapsed.slice(0, 200))
+    expect(r.note).toHaveLength(200)
+    expect(r.note.slice(0, -1)).toBe(collapsed.slice(0, 199))
     expect(r.note.endsWith('…')).toBe(true)
   })
 
   it('does not add an ellipsis to a note that fits', () => {
     expect(prefillFromEmail('Short and sweet.').note).toBe('Short and sweet.')
+  })
+
+  // Heuristic edges, pinned so changing the patterns is a conscious act.
+  // These are NOT desired outcomes - a real classifier would fix them:
+  //  - an offer of an INTERVIEW reads as an offer (offer beats interview);
+  //  - a RESCHEDULED interview reads as a rejection ("unfortunately");
+  //  - "other candidates to interview" reads as a rejection mid-process.
+  it('pins the known false positives of the heuristic', () => {
+    expect(prefillFromEmail('We would like to offer you an interview.').kind).toBe('offer')
+    expect(prefillFromEmail('Unfortunately, your interview has been rescheduled.').kind).toBe('rejected')
+    expect(prefillFromEmail('We have other candidates to interview before deciding.').kind).toBe('rejected')
   })
 
   it('returns an empty result for empty input', () => {

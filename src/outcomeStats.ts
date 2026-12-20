@@ -42,6 +42,9 @@
  *
  * This module is pure: no React, no I/O, no Electron. It can be rendered,
  * tested and reasoned about from plain data.
+ *
+ * Its second export, prefillFromEmail, is unrelated to the funnel: it reads a
+ * pasted recruiter email into the record-response form's kind and note.
  */
 import { parseSalaryForSort } from './salary'
 import type { Application, Interview, Job } from './types'
@@ -73,7 +76,9 @@ export interface EmailPrefill {
   note: string
 }
 
-/** The note keeps the opening of the email; the rest is not the form's job. */
+/** The note keeps the opening of the email; the rest is not the form's job.
+ * This is a maximum INCLUDING the ellipsis: a truncated note is
+ * PREFILL_NOTE_MAX - 1 content chars plus '…', never longer than the cap. */
 const PREFILL_NOTE_MAX = 200
 
 // ORDER IS THE HEURISTIC. A polite rejection often contains the word
@@ -83,8 +88,17 @@ const PREFILL_NOTE_MAX = 200
 // interview that preceded it. The patterns themselves are deliberately
 // small and deterministic: an LLM classifier is a later plan, and this one
 // is free, offline and testable.
-const REJECTION_RE = /unfortunately|not (moving|proceed)|other candidates|regret to inform/i
-const OFFER_RE = /offer|pleased to (offer|extend)/i
+//
+// The negative-context guard is part of the rejection rule, not the offer
+// one, because rejection has to win: "unable to offer" / "cannot offer" /
+// "regret that we cannot offer" are all noes that happen to contain the
+// offer word. Reading one as an offer seeds the form with the most
+// consequential kind, which is the worst direction to be wrong in.
+const REJECTION_RE =
+  /unfortunately|not (moving|proceed)|other candidates|regret to inform|(unable|cannot|can't|not able|regret|decided not)( to)? (offer|extend)/i
+// Kept deliberately broad: the rejection guard above removes the sentences
+// where "offer" means "no", so anything left saying offer/extend is one.
+const OFFER_RE = /(offer|extend)/i
 const INTERVIEW_RE = /interview|schedule|availability|call with/i
 
 /**
@@ -102,7 +116,10 @@ const INTERVIEW_RE = /interview|schedule|availability|call with/i
  */
 export function prefillFromEmail(text: string): EmailPrefill {
   const oneLine = text.replace(/\s+/g, ' ').trim()
-  const note = oneLine.length > PREFILL_NOTE_MAX ? `${oneLine.slice(0, PREFILL_NOTE_MAX)}…` : oneLine
+  const note =
+    oneLine.length > PREFILL_NOTE_MAX
+      ? `${oneLine.slice(0, PREFILL_NOTE_MAX - 1)}…`
+      : oneLine
   const kind = REJECTION_RE.test(oneLine)
     ? 'rejected'
     : OFFER_RE.test(oneLine)

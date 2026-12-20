@@ -297,4 +297,53 @@ describe('recording a response', () => {
     await waitFor(() => expect(recorder.mock).toHaveBeenCalled())
     expect(recorder.last()).toMatchObject({ kind: 'interview', note: 'Edited by hand' })
   })
+
+  it('does not clobber a hand-edited note when the email changes again', async () => {
+    installApi({})
+    renderDetail()
+    await openResponseModal()
+
+    fireEvent.change(screen.getByLabelText('Paste the email'), {
+      target: { value: 'We would like to schedule an interview.' }
+    })
+    expect((screen.getByLabelText('Response note') as HTMLTextAreaElement).value).toContain('schedule')
+
+    // The user makes the note their own...
+    fireEvent.change(screen.getByLabelText('Response note'), { target: { value: 'Hand-written summary' } })
+    // ...then touches the email field again, e.g. pasting the full thread.
+    fireEvent.change(screen.getByLabelText('Paste the email'), {
+      target: { value: 'We would like to schedule an interview. Please confirm.' }
+    })
+
+    // The second prefill must not overwrite a note it did not write.
+    expect((screen.getByLabelText('Response note') as HTMLTextAreaElement).value).toBe('Hand-written summary')
+  })
+
+  it('leaves an already-selected kind alone when the email has no recognizable kind', async () => {
+    installApi({})
+    renderDetail()
+    await openResponseModal()
+
+    fireEvent.change(screen.getByLabelText('Response kind'), { target: { value: 'offer' } })
+    fireEvent.change(screen.getByLabelText('Paste the email'), {
+      target: { value: 'Thanks for applying. We will be in touch.' }
+    })
+
+    expect((screen.getByLabelText('Response kind') as HTMLSelectElement).value).toBe('offer')
+    // The note is still captured: it is context, independent of the kind.
+    expect((screen.getByLabelText('Response note') as HTMLTextAreaElement).value).toBe(
+      'Thanks for applying. We will be in touch.'
+    )
+  })
+
+  it('resets the pasted email when the modal is reopened', async () => {
+    installApi({})
+    renderDetail()
+    await openResponseModal()
+    fireEvent.change(screen.getByLabelText('Paste the email'), { target: { value: 'Old email' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    await openResponseModal()
+    expect((screen.getByLabelText('Paste the email') as HTMLTextAreaElement).value).toBe('')
+  })
 })
