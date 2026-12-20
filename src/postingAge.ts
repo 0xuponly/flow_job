@@ -15,9 +15,11 @@
  *     local midnight of that day and the diff is in calendar days. The
  *     round (not floor) tolerates DST days that are 23 or 25 hours long.
  *
- * Unparseable input is not an error: a missing or garbage date simply has
- * no state (null / 'none'), because these feed badges in a list where one
- * bad row must not break the render.
+ * Inputs are shape-checked before Date.parse: V8 reads '123' as the year 123
+ * and rolls '2026-02-30' over to March, either of which would turn one
+ * corrupted row into a posting millions of days old. Anything that does not
+ * look like a date is treated as unparseable, not as an error - these feed
+ * badges in a list where one bad row must not break the render.
  *
  * This module is pure: no imports, no React, no I/O.
  */
@@ -25,12 +27,37 @@
 /** Milliseconds in a nominal day; deadlineState rounds away DST drift. */
 const DAY_MS = 86_400_000
 
+/** A date, optionally followed by a time. The only shapes Date.parse reads
+ * predictably - a bare number is a year to V8, not an error. */
+const ISO_LIKE = /^\d{4}-\d{2}-\d{2}([T ].*)?$/
+
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
 
-/** Whole days from `iso` to `now` (floor), or null when unparseable. */
+/** True when y-m-d is a real calendar date. Date.parse would silently roll
+ * Feb 30 over to March 2, which reads as a valid but wrong day. */
+function isRealDate(y: number, m: number, d: number): boolean {
+  const probe = new Date(0)
+  probe.setUTCFullYear(y, m - 1, d)
+  return probe.getUTCFullYear() === y && probe.getUTCMonth() === m - 1 && probe.getUTCDate() === d
+}
+
+/** Date.parse, but only for strings whose shape and date are believable. */
+function parseTimestamp(value: string): number {
+  const trimmed = value.trim()
+  if (!ISO_LIKE.test(trimmed)) return Number.NaN
+  if (!isRealDate(Number(trimmed.slice(0, 4)), Number(trimmed.slice(5, 7)), Number(trimmed.slice(8, 10)))) {
+    return Number.NaN
+  }
+  return Date.parse(trimmed)
+}
+
+/**
+ * Whole days from `iso` to `now` (floor), or null when unparseable.
+ * Negative when `iso` is in the future; callers clamp.
+ */
 export function daysBetween(iso: string | null | undefined, now: number): number | null {
-  if (!iso) return null
-  const then = Date.parse(iso)
+  if (!iso || !Number.isFinite(now)) return null
+  const then = parseTimestamp(iso)
   if (Number.isNaN(then)) return null
   return Math.floor((now - then) / DAY_MS)
 }
@@ -64,6 +91,14 @@ export function postingAge(
   }
 }
 
+/**
+ * Where a deadline stands.
+ *
+ * `days` is days REMAINING for later/soon/today (0 for today), but a
+ * positive MAGNITUDE for overdue: "Closed 3d ago" has `days: 3`, not -3.
+ * Sorting by urgency therefore has to order by kind (or negate overdue's
+ * `days` itself), not by `days` alone.
+ */
 export type DeadlineState =
   | { kind: 'none' }
   | { kind: 'later' | 'soon' | 'today' | 'overdue'; days: number; label: string }
@@ -84,8 +119,9 @@ function dayStart(ms: number): number {
  * deadline to show.
  */
 export function deadlineState(deadline: string | null | undefined, now: number): DeadlineState {
-  if (!deadline) return { kind: 'none' }
-  const parsed = Date.parse(DATE_ONLY.test(deadline) ? `${deadline}T00:00:00` : deadline)
+  if (!deadline || !Number.isFinite(now)) return { kind: 'none' }
+  const trimmed = deadline.trim()
+  const parsed = parseTimestamp(DATE_ONLY.test(trimmed) ? `${trimmed}T00:00:00` : trimmed)
   if (Number.isNaN(parsed)) return { kind: 'none' }
 
   const days = Math.round((dayStart(parsed) - dayStart(now)) / DAY_MS)
