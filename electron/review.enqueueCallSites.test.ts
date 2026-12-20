@@ -232,7 +232,7 @@ const INVENTORY: Record<string, { line: number; manual: boolean; present?: boole
     }
   ],
   'electron/fitScorer.ts': [
-    { line: 136, manual: false, why: 'fit-landing trigger: a job cleared the fit threshold and is missing a document' }
+    { line: 137, manual: false, why: 'fit-landing trigger: a job cleared the fit threshold and is missing a document' }
   ],
   'electron/fitAutoScore.ts': [
     { line: 191, manual: false, why: 'session-start / post-scan fit-score re-seeder' }
@@ -1105,7 +1105,7 @@ it('agrees with the tree, producer for producer and fan-out included', () => {
       'electron/docsAutoQueue.ts:258',
       'electron/docsAutoQueue.ts:333',
       'electron/fitAutoScore.ts:191',
-      'electron/fitScorer.ts:136',
+      'electron/fitScorer.ts:137',
       'electron/main.ts:746',
       'electron/main.ts:994'
     ])

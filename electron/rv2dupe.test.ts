@@ -1265,7 +1265,7 @@ describe('5. the five previously-fixed defects are still fixed', () => {
       'electron/docsAutoQueue.ts:258',
       'electron/docsAutoQueue.ts:333',
       'electron/fitAutoScore.ts:191',
-      'electron/fitScorer.ts:136',
+      'electron/fitScorer.ts:137',
       'electron/main.ts:746',
       'electron/main.ts:994'
     ])
