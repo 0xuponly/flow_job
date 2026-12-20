@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { formatLocation, normalizeTitle, normalizeCompany } from './utils'
+import { formatLocation, normalizeTitle, normalizeCompany, regionCountryCode } from './utils'
 
 describe('formatLocation — country-last contract', () => {
   it('1-part input with defaultCountry produces City, CC', () => {
@@ -203,5 +203,23 @@ describe('normalizeCompany — acronyms', () => {
   })
   it('strips trailing punctuation', () => {
     expect(normalizeCompany('IBM Corp.')).toBe('IBM Corp')
+  })
+})
+
+describe('regionCountryCode', () => {
+  it('maps US states and DC to US', () => {
+    expect(regionCountryCode('CA')).toBe('US') // California, not Canada
+    expect(regionCountryCode('DE')).toBe('US') // Delaware, not Germany
+    expect(regionCountryCode('DC')).toBe('US')
+  })
+  it('maps Canadian provinces and territories to CA', () => {
+    expect(regionCountryCode('ON')).toBe('CA')
+    expect(regionCountryCode('BC')).toBe('CA')
+    expect(regionCountryCode('NL')).toBe('CA') // Newfoundland, not Netherlands
+  })
+  it('returns null for unknown or non-2-letter tokens', () => {
+    expect(regionCountryCode('ZZ')).toBeNull()
+    expect(regionCountryCode('Texas')).toBeNull()
+    expect(regionCountryCode('')).toBeNull()
   })
 })

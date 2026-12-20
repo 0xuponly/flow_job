@@ -49,7 +49,7 @@ describe('salaryFloorVerdict', () => {
     expect(salaryFloorVerdict('€90,000 - €110,000', 100000, 'USD')).toBe('currency-mismatch')
   })
   it('falls back to the location currency when the string has none', () => {
-    expect(salaryFloorVerdict('$90,000 - $110,000', 100000, 'CAD', 'Toronto, Canada')).toBe('meets')
+    expect(salaryFloorVerdict('$90,000 - $110,000', 100000, 'CAD', 'Toronto, ON')).toBe('meets')
   })
 
   // Location shapes as formatLocation actually stores them. A bare `$`
@@ -60,13 +60,21 @@ describe('salaryFloorVerdict', () => {
     expect(salaryFloorVerdict(pay, 100000, 'CAD', 'Toronto, ON')).toBe('meets')
     expect(salaryFloorVerdict(pay, 100000, 'CAD', 'Toronto, ON, CA')).toBe('meets')
     expect(salaryFloorVerdict(pay, 100000, 'CAD', 'Vancouver, BC')).toBe('meets')
-    expect(salaryFloorVerdict(pay, 100000, 'CAD', 'Toronto, Canada')).toBe('meets')
+    expect(salaryFloorVerdict(pay, 100000, 'CAD', 'Montreal, QC')).toBe('meets')
   })
   it('reads US region shapes as USD', () => {
     const pay = '$90,000 - $110,000'
     expect(salaryFloorVerdict(pay, 100000, 'USD', 'San Francisco, CA')).toBe('meets')
     expect(salaryFloorVerdict(pay, 100000, 'USD', 'Denver, CO')).toBe('meets')
     expect(salaryFloorVerdict(pay, 100000, 'USD', 'San Francisco, CA, US')).toBe('meets')
+  })
+  // Deliberate trade-off (no city list): in a 2-segment location a code is
+  // read as a US state before a country, so a foreign city can read US.
+  // If that ever changes, this test is the one that should fail.
+  it('pins the region-collision trade-off: region wins over country in 2-segment shapes', () => {
+    const pay = '$90,000 - $110,000'
+    expect(salaryFloorVerdict(pay, 100000, 'USD', 'Berlin, DE')).toBe('meets') // Delaware
+    expect(salaryFloorVerdict(pay, 100000, 'USD', 'Toronto, CA')).toBe('meets') // California
   })
 
   // Boundary cases.

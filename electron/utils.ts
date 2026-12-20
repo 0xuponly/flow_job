@@ -138,6 +138,25 @@ const REGION_MAP: Record<string, string> = { ...US_STATES, ...CA_PROVINCES }
 // an unknown token that should fall back to the default country.
 const KNOWN_REGION_CODES = new Set(Object.values(REGION_MAP))
 const KNOWN_COUNTRY_CODES = new Set(Object.values(COUNTRIES))
+const US_STATE_CODES = new Set(Object.values(US_STATES))
+const CA_PROVINCE_CODES = new Set(Object.values(CA_PROVINCES))
+
+/**
+ * Resolve a 2-letter region code (US state / DC, Canadian province /
+ * territory) to the country it belongs to. Returns null for anything
+ * else. REGION_MAP only maps full names -> codes, so callers that need
+ * the country behind a code share this single source of truth - e.g. the
+ * salary-floor location currency resolver in electron/careerIntent.ts,
+ * which must not read "CA" (California) as Canada.
+ */
+export function regionCountryCode(code: string): string | null {
+  if (!code) return null
+  const upper = code.trim().toUpperCase()
+  if (upper.length !== 2) return null
+  if (US_STATE_CODES.has(upper)) return 'US'
+  if (CA_PROVINCE_CODES.has(upper)) return 'CA'
+  return null
+}
 
 // Canonical 2-letter code → full English country name. Used to expand
 // a bare 2-letter country code (e.g. "CA" → "Canada") so the Location

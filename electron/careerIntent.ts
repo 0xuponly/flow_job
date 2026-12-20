@@ -1,5 +1,5 @@
 import { COUNTRY_TO_CURRENCY } from './currency'
-import { canonicalizeCountry } from './utils'
+import { canonicalizeCountry, regionCountryCode } from './utils'
 
 /**
  * Career intent: the two things the user states about what they want
@@ -115,27 +115,6 @@ export function parseAnnualSalaryRange(salary: string | null | undefined): Annua
 }
 
 /**
- * 2-letter US state codes (+ DC) and Canadian province/territory codes.
- * `canonicalizeCountry` deliberately accepts ANY two-letter token, so
- * without these sets a region code would be read as a country code:
- * "San Francisco, CA" would become CAD, "Denver, CO" COP, "Wilmington, DE"
- * EUR. Mirrors REGION_MAP in electron/utils.ts.
- */
-const US_STATE_CODES = new Set([
-  'AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'FL', 'GA',
-  'HI', 'ID', 'IL', 'IN', 'IA', 'KS', 'KY', 'LA', 'ME', 'MD',
-  'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH', 'NJ',
-  'NM', 'NY', 'NC', 'ND', 'OH', 'OK', 'OR', 'PA', 'RI', 'SC',
-  'SD', 'TN', 'TX', 'UT', 'VT', 'VA', 'WA', 'WV', 'WI', 'WY',
-  'DC',
-])
-
-const CA_PROVINCE_CODES = new Set([
-  'AB', 'BC', 'MB', 'NB', 'NL', 'NS', 'NT', 'NU',
-  'ON', 'PE', 'QC', 'SK', 'YT',
-])
-
-/**
  * Currency implied by a stored location string.
  *
  * The location contract (electron/utils.ts `formatLocation`) emits
@@ -144,13 +123,17 @@ const CA_PROVINCE_CODES = new Set([
  * the end:
  *
  *   1. Last segment is a full country name -> that country ("Toronto,
- *      Canada" -> CAD).
+ *      Canada" typed by hand -> CAD).
  *   2. Last segment is a 2-letter code and there are 3+ segments -> it is
  *      the country code of the "City, REGION, CC" shape ("Toronto, ON,
  *      CA" -> CAD), never a region.
  *   3. Last segment is a 2-letter code and there are exactly 2 segments ->
  *      region first ("San Francisco, CA" -> USD, "Vancouver, BC" -> CAD),
- *      then country for codes that are not regions ("Berlin, DE" -> EUR).
+ *      then country for codes that are not regions ("Paris, FR" -> EUR).
+ *      Region-first is deliberate - there is no city list to tell
+ *      "Toronto, CA" from "Los Angeles, CA" - so a foreign country whose
+ *      code collides with a US state reads US: "Berlin, DE" -> USD
+ *      (Delaware), "Toronto, CA" -> USD (California).
  *   4. A lone 2-letter segment keeps the country interpretation ("CA" ->
  *      CAD), because a region code only makes sense after a city.
  *   5. If the last segment resolves to nothing, scan earlier segments for
@@ -160,6 +143,9 @@ const CA_PROVINCE_CODES = new Set([
  */
 function currencyFromLocation(location: string | null | undefined): string | null {
   if (!location) return null
+  // `;` joins multiple locations ("Vancouver, CA; Toronto, ON"). Only the
+  // last segment's currency is used - a deliberate simplification, since
+  // one verdict can only compare against one currency anyway.
   const segments = location.split(/[,;]/).map(s => s.trim()).filter(Boolean)
   if (segments.length === 0) return null
 
@@ -175,8 +161,12 @@ function currencyFromLocation(location: string | null | undefined): string | nul
     const currency = COUNTRY_TO_CURRENCY[upper]
     if (currency) return currency
   } else if (segments.length === 2) {
-    if (US_STATE_CODES.has(upper)) return 'USD'
-    if (CA_PROVINCE_CODES.has(upper)) return 'CAD'
+    // Region first: see the collision trade-off in the docstring.
+    const regionCountry = regionCountryCode(upper)
+    if (regionCountry) {
+      const currency = COUNTRY_TO_CURRENCY[regionCountry]
+      if (currency) return currency
+    }
     const currency = COUNTRY_TO_CURRENCY[upper]
     if (currency) return currency
   } else {
