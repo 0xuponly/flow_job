@@ -374,9 +374,18 @@ describe('the sweep refuses jobs the fit-landing trigger would refuse', () => {
     // the role pays too little.
     updateSettings({ salary_floor: 100000, salary_currency: 'USD' })
     const below = eligibleJob({ salary_range: '$40,000 - $60,000' })
+    // Both documents exist and one is under the pass bar: the missing-unit
+    // loop has nothing to queue, so only the repair half could act on this
+    // job - rebuilding the weak CV as a `generate_cv` row carrying its
+    // documentId. The gate has to refuse the job before `enqueueDocRepairs`
+    // too, not just before the unit loop.
+    const weak = createDocument('cv', 'Weak CV', 'x', below.id)
+    updateDocumentVerification(weak.id, PASSING_REVIEW_SCORE - 10, 'Meh.')
+    createDocument('cover_letter', 'CL', 'x', below.id)
     const unknown = eligibleJob({ salary_range: null })
     expect(runDocsAutoQueueBacklog()).toBe(2)
     expect(typesFor(below.id)).toEqual([])
+    expect(getAIQueue().some((q) => q.jobId === below.id && q.documentId != null)).toBe(false)
     expect(typesFor(unknown.id)).toEqual(['generate_cover_letter', 'generate_cv'])
   })
 

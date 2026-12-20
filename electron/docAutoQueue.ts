@@ -43,6 +43,9 @@ import type { AIQueueItem, Document, Job, Settings } from './types'
  *      verification score at or above the pass bar. Regenerating would burn
  *      LLM calls and could make a good CV worse. `every` on an empty list
  *      is true, so "has any documents" is checked explicitly.
+ *   5. (when a salary floor is set) The job's stated pay can reach it. Only
+ *      an explicit "below" refuses; see `salaryFloorVerdict`
+ *      (electron/careerIntent.ts).
  *
  * Note what is NOT here: `is_stale` / the clear epoch. That is a
  * caller-local concern (the fit-landing trigger is told mid-flight that the

@@ -113,6 +113,16 @@ describe('autoDocQueueEligible', () => {
 
     it('a floor of 0 changes nothing', () => {
       expect(autoDocQueueEligible(job({ salary_range: '$10,000' }), settings({ salary_floor: 0 }), [])).toBe(true)
+      // A store written before the key existed reads as no floor (`?? 0`).
+      expect(autoDocQueueEligible(job({ salary_range: '$10,000' }), settings({ salary_floor: undefined }), [])).toBe(true)
+    })
+
+    it('judges a bare-$ posting in its location currency', () => {
+      // '$40k-$60k' in Toronto is CAD, which cannot reach a CAD 100k floor.
+      // Without job.location the string reads as USD, mismatches the CAD
+      // floor, and the job would wrongly stay eligible.
+      const j = job({ salary_range: '$40,000 - $60,000', location: 'Toronto, ON' })
+      expect(autoDocQueueEligible(j, settings({ salary_floor: 100000, salary_currency: 'CAD' }), [])).toBe(false)
     })
   })
 
