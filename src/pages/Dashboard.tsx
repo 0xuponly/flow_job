@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
+import { computeOutcomeStats, MIN_SAMPLE, type OutcomeStats, type Sample } from '../outcomeStats'
 import type { DashboardStats, FollowUp, Interview, Job } from '../types'
 
 export default function Dashboard() {
@@ -7,6 +8,7 @@ export default function Dashboard() {
   const [followUps, setFollowUps] = useState<(FollowUp & { job_title: string; company: string })[]>([])
   const [interviews, setInterviews] = useState<(Interview & { job_title: string; company: string })[]>([])
   const [jobs, setJobs] = useState<Job[]>([])
+  const [outcomes, setOutcomes] = useState<OutcomeStats | null>(null)
 
   useEffect(() => {
     load()
@@ -20,16 +22,23 @@ export default function Dashboard() {
   }, [])
 
   async function load() {
-    const [s, fu, int, j] = await Promise.all([
+    // `int` is the upcoming slice the action items show. The outcome card
+    // needs every interview - a past interview still counts as one - so it
+    // asks again without the filter rather than re-deriving the server's
+    // upcoming rule in the renderer.
+    const [s, fu, int, j, apps, allInt] = await Promise.all([
       api.getDashboardStats(),
       api.listFollowUps(),
       api.listInterviews(true),
-      api.listJobs()
+      api.listJobs(),
+      api.listApplications(),
+      api.listInterviews()
     ])
     setStats(s)
     setFollowUps(fu.slice(0, 5))
     setInterviews(int.slice(0, 5))
     setJobs(j)
+    setOutcomes(computeOutcomeStats(j, apps, allInt))
   }
 
   const today = new Date().toISOString().split('T')[0]
@@ -71,6 +80,8 @@ export default function Dashboard() {
       )}
 
       {jobs.length > 0 && <MatchQualityTrendWidget jobs={jobs} />}
+
+      {outcomes && <WhatsWorkingWidget stats={outcomes} />}
 
       <div className="section-title">Action items</div>
       {followUps.length === 0 && interviews.length === 0 ? (
@@ -194,6 +205,92 @@ function MatchQualityTrendWidget({ jobs }: { jobs: Job[] }) {
       <Sparkline points={averages} labels={dayLabels} />
     </div>
   )
+}
+
+// Which kinds of applications get answers. The counts come from
+// computeOutcomeStats; this only decides what to show and in what order.
+// Rates are never colored: below MIN_SAMPLE a percentage is noise, and even
+// above it a green/red row would claim a significance the sample cannot back.
+function WhatsWorkingWidget({ stats }: { stats: OutcomeStats }) {
+  const dimensions: { title: string; samples: Sample[] }[] = [
+    { title: 'Match grade', samples: stats.byGrade },
+    { title: 'Source', samples: stats.bySource },
+    { title: 'Salary band', samples: stats.bySalaryBand }
+  ]
+  const nonEmpty = dimensions.filter((d) => d.samples.length > 0)
+  return (
+    <div className="card">
+      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>What's working</div>
+      <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+        Rates come from your own tracked applications - a rejection counts as a response.
+      </div>
+      {nonEmpty.length === 0 ? (
+        <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 12 }}>
+          <div style={{ color: 'var(--text)' }}>No applications tracked yet</div>
+          <div>
+            This card fills in as you apply: it compares how often each match grade, source and salary
+            band answers and interviews.
+          </div>
+        </div>
+      ) : (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+            gap: 16,
+            marginTop: 12
+          }}
+        >
+          {nonEmpty.map((dim) => (
+            <div key={dim.title}>
+              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>{dim.title}</div>
+              <table className="table" style={{ fontSize: 12 }}>
+                <thead>
+                  <tr>
+                    <th>Bucket</th>
+                    <th>Applied</th>
+                    <th>Responded</th>
+                    <th>Interviews</th>
+                    <th>Interview rate</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sortForDisplay(dim.samples).map((s) => (
+                    <tr key={s.key}>
+                      <td>{s.key}</td>
+                      <td>{s.applied}</td>
+                      <td>{s.responded}</td>
+                      <td>{s.interviewed}</td>
+                      <td>{s.interviewRate == null ? '-' : `${Math.round(s.interviewRate * 100)}%`}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {/* Per table, not per card: one dimension can have a usable
+                  sample while another is still all dashes. */}
+              {dim.samples.every((s) => s.applied < MIN_SAMPLE) && (
+                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
+                  Not enough applications yet to compare
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// Display order: buckets with a real interview rate first, highest first;
+// then the below-floor ones, biggest sample first. Array#sort is stable, so
+// ties keep the module's applied-desc / key-asc order.
+function sortForDisplay(samples: Sample[]): Sample[] {
+  return [...samples].sort((a, b) => {
+    if (a.interviewRate != null && b.interviewRate != null) return b.interviewRate - a.interviewRate
+    if (a.interviewRate != null) return -1
+    if (b.interviewRate != null) return 1
+    return b.applied - a.applied
+  })
 }
 
 function WindowSelector({ value, onChange }: { value: WindowKey; onChange: (w: WindowKey) => void }) {
