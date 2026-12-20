@@ -715,3 +715,83 @@ describe('SettingsPage Auto-queue tab', () => {
     expect(text).not.toMatch(/auto_queue_|score_fit|generate_cv|verify_cv|deepseek/i)
   })
 })
+
+describe('SettingsPage Career goals', () => {
+  // The three intent fields are part of the Profile tab's batch save:
+  // edits stay local until the page's Save button writes the whole
+  // settings object. What matters is that the saved values are what is
+  // shown, and that the controls write exactly the keys the main process
+  // scores from.
+  const persisted = {
+    ...baseSettings,
+    target_titles: '',
+    salary_floor: 0,
+    salary_currency: ''
+  }
+
+  beforeEach(() => {
+    vi.mocked(api.getSettings).mockResolvedValue({ ...persisted } as never)
+    vi.mocked(api.updateSettings).mockClear()
+  })
+
+  async function openProfileTab() {
+    render(<SettingsPage />)
+    return screen.findByLabelText(/Roles you are aiming for/i)
+  }
+
+  it('shows the saved goals on the Profile tab', async () => {
+    vi.mocked(api.getSettings).mockResolvedValue({
+      ...persisted,
+      target_titles: 'Staff Engineer\nEngineering Manager',
+      salary_floor: 150000,
+      salary_currency: 'EUR'
+    } as never)
+    await openProfileTab()
+    expect(screen.getByLabelText(/Roles you are aiming for/i)).toHaveValue(
+      'Staff Engineer\nEngineering Manager'
+    )
+    expect(screen.getByLabelText(/^Salary floor$/i)).toHaveValue(150000)
+    expect(screen.getByLabelText(/Salary currency/i)).toHaveValue('EUR')
+  })
+
+  it('saves all three through the Profile Save button', async () => {
+    await openProfileTab()
+    fireEvent.change(screen.getByLabelText(/Roles you are aiming for/i), {
+      target: { value: 'Staff Engineer\nEngineering Manager' }
+    })
+    fireEvent.change(screen.getByLabelText(/^Salary floor$/i), { target: { value: '180000' } })
+    fireEvent.change(screen.getByLabelText(/Salary currency/i), { target: { value: 'usd' } })
+    fireEvent.click(screen.getByRole('button', { name: /Save settings/i }))
+    await waitFor(() => expect(api.updateSettings).toHaveBeenCalled())
+    expect(vi.mocked(api.updateSettings).mock.calls[0][0]).toMatchObject({
+      target_titles: 'Staff Engineer\nEngineering Manager',
+      salary_floor: 180000,
+      salary_currency: 'USD'
+    })
+  })
+
+  it('keeps a currency code usable while it is typed', async () => {
+    // The store only accepts exactly three uppercase letters; anything
+    // else silently falls back to the country currency. So the input
+    // itself must never hand it lowercase, spaces or a fourth letter.
+    await openProfileTab()
+    const currency = screen.getByLabelText(/Salary currency/i)
+    fireEvent.change(currency, { target: { value: 'e' } })
+    expect(currency).toHaveValue('E')
+    fireEvent.change(currency, { target: { value: 'eur ' } })
+    expect(currency).toHaveValue('EUR')
+    fireEvent.change(currency, { target: { value: 'euros' } })
+    expect(currency).toHaveValue('EUR')
+  })
+
+  it('treats 0 as off and never writes NaN', async () => {
+    await openProfileTab()
+    const floor = screen.getByLabelText(/^Salary floor$/i)
+    expect(floor).toHaveValue(0)
+    fireEvent.change(floor, { target: { value: '250000' } })
+    expect(floor).toHaveValue(250000)
+    // Clearing the number input is the path that used to produce NaN.
+    fireEvent.change(floor, { target: { value: '' } })
+    expect(floor).toHaveValue(0)
+  })
+})

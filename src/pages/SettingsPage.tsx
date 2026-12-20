@@ -965,6 +965,64 @@ export default function SettingsPage() {
             </div>
           </div>
 
+          <div className="section-title">Career goals</div>
+          <div className="card">
+            <div className="form-group">
+              <label htmlFor="target-titles">Roles you are aiming for (one per line)</label>
+              <textarea
+                id="target-titles"
+                rows={3}
+                value={settings.target_titles ?? ''}
+                onChange={(e) => update('target_titles', e.target.value)}
+              />
+              <p style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
+                Used to judge a job as a step forward, not just a match. Empty leaves scoring as it is.
+              </p>
+            </div>
+            <div className="form-group">
+              <label htmlFor="salary-floor">Salary floor</label>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <input
+                  id="salary-floor"
+                  type="number"
+                  min={0}
+                  step={1000}
+                  style={{ width: 130 }}
+                  value={settings.salary_floor ?? 0}
+                  onChange={(e) => {
+                    // 0 is "off", and an empty input must never become NaN.
+                    const n = Number(e.target.value)
+                    update('salary_floor', Number.isFinite(n) && n > 0 ? n : 0)
+                  }}
+                />
+                <input
+                  aria-label="Salary currency"
+                  maxLength={3}
+                  placeholder="USD"
+                  style={{ width: 70, textTransform: 'uppercase' }}
+                  value={settings.salary_currency ?? ''}
+                  onChange={(e) =>
+                    // The store only keeps exactly three uppercase
+                    // letters; anything else is silently dropped to the
+                    // country currency. Canonicalize here so a lowercase
+                    // code or a stray space cannot lose the user's code.
+                    update(
+                      'salary_currency',
+                      e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3)
+                    )
+                  }
+                />
+              </div>
+              <p style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
+                Annual. Roles whose stated pay cannot reach it get no automatic tailoring; you can
+                still tailor by hand. Leave the currency blank to use your country's.
+              </p>
+            </div>
+            <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: 0 }}>
+              Saving re-scores your jobs against these goals.
+            </p>
+          </div>
+
           <div className="section-title">Base CV</div>
           <div className="card" style={{ display: 'flex', flexDirection: 'column', minHeight: 'calc(100vh - 420px)' }}>
             <p style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 12 }}>
