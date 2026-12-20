@@ -1457,18 +1457,27 @@ export function recordJobResponse(input: RecordJobResponseInput): Job {
   if (input.kind === 'interview') {
     // The interview is its own event with its own time: the answer may be
     // today and the interview next week.
-    s.interviews.push({
-      id: nextId(),
-      application_id: app.id,
-      scheduled_at: new Date(input.interviewAt ?? Date.now()).toISOString(),
-      duration_minutes: 60,
-      type: 'video',
-      location: null,
-      interviewer: null,
-      notes: note,
-      outcome: 'scheduled',
-      created_at: now()
-    })
+    const scheduledAt = new Date(input.interviewAt ?? Date.now()).toISOString()
+    // Idempotent on (application_id, scheduled_at): a retried IPC whose reply
+    // was lost is the SAME interview, not a second one. A different time is a
+    // real new booking (a reschedule) and still gets its own row.
+    const alreadyBooked = s.interviews.some(
+      (i) => i.application_id === app.id && i.scheduled_at === scheduledAt
+    )
+    if (!alreadyBooked) {
+      s.interviews.push({
+        id: nextId(),
+        application_id: app.id,
+        scheduled_at: scheduledAt,
+        duration_minutes: 60,
+        type: 'video',
+        location: null,
+        interviewer: null,
+        notes: note,
+        outcome: 'scheduled',
+        created_at: now()
+      })
+    }
   }
 
   persistStore()

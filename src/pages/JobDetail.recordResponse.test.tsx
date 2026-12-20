@@ -230,6 +230,7 @@ describe('recording a response', () => {
     renderDetail()
     await openResponseModal()
 
+    fireEvent.change(screen.getByLabelText('Response kind'), { target: { value: 'offer' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save response' }))
     // A second click while the first is still writing would record the same
     // answer twice.
@@ -237,6 +238,28 @@ describe('recording a response', () => {
 
     release()
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Saving…' })).not.toBeInTheDocument())
+  })
+
+  it('starts with no kind chosen, so Save cannot record a default', async () => {
+    installApi({})
+    renderDetail()
+    await openResponseModal()
+
+    const kind = screen.getByLabelText('Response kind') as HTMLSelectElement
+    expect(kind.value).toBe('')
+    expect(
+      (screen.getByRole('option', { name: 'Choose a response…' }) as HTMLOptionElement).disabled
+    ).toBe(true)
+    expect(screen.getByRole('button', { name: 'Save response' })).toBeDisabled()
+
+    // A pasted email with no recognizable kind leaves the placeholder alone.
+    fireEvent.change(screen.getByLabelText('Paste the email'), {
+      target: { value: 'Thanks for applying. We will be in touch.' }
+    })
+    expect(kind.value).toBe('')
+
+    fireEvent.change(kind, { target: { value: 'rejected' } })
+    expect(screen.getByRole('button', { name: 'Save response' })).toBeEnabled()
   })
 
   it('shows the recorded response with its note, and hides the button past follow-up', async () => {

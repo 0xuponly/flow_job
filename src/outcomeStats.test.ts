@@ -121,6 +121,33 @@ describe('computeOutcomeStats', () => {
     const s = computeOutcomeStats(jobs, [], [])
     expect(s.bySalaryBand.map((b) => b.key).sort()).toEqual(['100-150k', '150-200k', '200k+', '<100k'])
   })
+
+  it('leaves a withdrawn application out of the denominator when it never answered', () => {
+    // Withdrawn means the user took it back: it can never respond, so
+    // counting it as applied would only make every rate look worse.
+    const s = computeOutcomeStats(
+      [job({ id: 1, status: 'withdrawn' }), job({ id: 2 })],
+      [app({ id: 1, job_id: 1, status: 'withdrawn' }), app({ id: 2, job_id: 2 })],
+      []
+    )
+    expect(s.byGrade[0]).toMatchObject({ applied: 1, responded: 0, interviewed: 0 })
+  })
+
+  it('keeps a withdrawn application that got a response', () => {
+    // Withdrawn after hearing back is a real outcome, not a lost one.
+    const s = computeOutcomeStats(
+      [job({ status: 'withdrawn', response_at: 2 })],
+      [app({ status: 'withdrawn' })],
+      []
+    )
+    expect(s.byGrade[0]).toMatchObject({ applied: 1, responded: 1, interviewed: 0 })
+  })
+
+  it('keeps a withdrawn application that was interviewed', () => {
+    // The interview row is the evidence; the status alone is not.
+    const s = computeOutcomeStats([job({ status: 'withdrawn' })], [app({ status: 'withdrawn' })], [interview()])
+    expect(s.byGrade[0]).toMatchObject({ applied: 1, responded: 1, interviewed: 1 })
+  })
 })
 
 describe('prefillFromEmail', () => {

@@ -67,6 +67,10 @@ const RESPONSE_KINDS: RecordJobResponseInput['kind'][] = ['rejected', 'screen', 
 
 type ResponseKind = RecordJobResponseInput['kind']
 
+// '' is the placeholder, not a kind: the modal opens with nothing chosen so a
+// rejection is never recorded as a screen just because screen was first.
+type ResponseKindChoice = ResponseKind | ''
+
 const RESPONSE_KIND_LABELS: Record<ResponseKind, string> = {
   rejected: 'Rejected',
   screen: 'Screen or recruiter call',
@@ -118,10 +122,10 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
   const [applyMethod, setApplyMethod] = useState('Email')
   const [contactEmail, setContactEmail] = useState('')
   const [contactName, setContactName] = useState('')
-  // Record-response form. Local state, like the apply modal: the writes go
-  // through the existing IPC calls, and `load()` re-reads the result.
+  // Record-response form. Local state, like the apply modal: the write is the
+  // single `jobs:recordResponse` IPC, and `load()` re-reads the result.
   const [showResponse, setShowResponse] = useState(false)
-  const [responseKind, setResponseKind] = useState<ResponseKind>('screen')
+  const [responseKind, setResponseKind] = useState<ResponseKindChoice>('')
   const [responseDate, setResponseDate] = useState(localDateValue(new Date()))
   const [responseNote, setResponseNote] = useState('')
   // The pasted email is kept only so the textarea stays a textarea (the user
@@ -724,7 +728,7 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
   // interview slot.
   function openResponseModal() {
     const now = new Date()
-    setResponseKind('screen')
+    setResponseKind('')
     setResponseDate(localDateValue(now))
     setResponseNote('')
     setInterviewAt(defaultInterviewTime())
@@ -736,7 +740,7 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
   // Paste-to-prefill: the email seeds the kind and the note, and nothing
   // more. It is not a lock - the select and the note stay ordinary inputs,
   // and the last edit wins. A text with no recognizable kind leaves the
-  // select alone rather than guessing 'screen'.
+  // select on its placeholder rather than guessing a kind.
   function handleEmailChange(text: string) {
     setPastedEmail(text)
     const prefill = prefillFromEmail(text)
@@ -751,7 +755,7 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
   }
 
   async function handleRecordResponse() {
-    if (savingResponse) return
+    if (savingResponse || !responseKind) return
     setSavingResponse(true)
     try {
       // One store action, not four IPC writes: a failure between them used
@@ -1110,7 +1114,7 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
             }}
           >
             {(Object.keys(STATUS_LABELS) as JobStatus[])
-              .filter((s) => s !== 'tailoring' && s !== 'follow_up' && s !== 'withdrawn')
+              .filter((s) => s !== 'tailoring' && s !== 'withdrawn')
               .map((s) => (
                 <option key={s} value={s} style={{ color: 'var(--text)', background: 'var(--bg)' }}>
                   {STATUS_LABELS[s]}
@@ -1694,7 +1698,11 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
         actions={
           <>
             <button className="btn btn-secondary" onClick={() => setShowResponse(false)}>Cancel</button>
-            <button className="btn btn-primary" onClick={handleRecordResponse} disabled={savingResponse}>
+            <button
+              className="btn btn-primary"
+              onClick={handleRecordResponse}
+              disabled={savingResponse || responseKind === ''}
+            >
               {savingResponse ? 'Saving…' : 'Save response'}
             </button>
           </>
@@ -1715,8 +1723,9 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
           <select
             aria-label="Response kind"
             value={responseKind}
-            onChange={(e) => setResponseKind(e.target.value as ResponseKind)}
+            onChange={(e) => setResponseKind(e.target.value as ResponseKindChoice)}
           >
+            <option value="" disabled>Choose a response…</option>
             {RESPONSE_KINDS.map((kind) => (
               <option key={kind} value={kind}>{RESPONSE_KIND_LABELS[kind]}</option>
             ))}

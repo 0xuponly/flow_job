@@ -107,6 +107,10 @@ function parseSalary(salary: string | null | undefined): ParsedSalary | null {
  *
  * A bare `$` is reported as provisional USD; `salaryFloorVerdict` is where
  * the location can override it (a Toronto posting's `$` is CAD).
+ *
+ * This is the currency-aware MIN/MAX range, for comparing a posting against
+ * the candidate's floor. For the single-number sort key used by table
+ * columns, see src/salary.ts `parseSalaryForSort` (first number only).
  */
 export function parseAnnualSalaryRange(salary: string | null | undefined): AnnualSalaryRange | null {
   const parsed = parseSalary(salary)

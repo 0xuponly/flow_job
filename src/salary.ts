@@ -6,6 +6,11 @@
  * integer we find — that's the low end of the range, which is the
  * natural value to sort by. Returns null for "—" / unparseable so the
  * row sorts to the end.
+ *
+ * This is a SORT KEY, not a salary reading: one number, no currency. For
+ * the currency-aware min/max of a stored range, see
+ * electron/careerIntent.ts `parseAnnualSalaryRange` (which is not used
+ * here because a column sort wants a single comparable scalar).
  */
 export function parseSalaryForSort(s: string | null | undefined): number | null {
   if (!s) return null

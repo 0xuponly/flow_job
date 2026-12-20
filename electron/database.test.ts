@@ -30,6 +30,7 @@ vi.mock('electron', () => ({
 import { existsSync, unlinkSync, mkdirSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { createJob, updateJob, getJob, listJobs, reloadStore, flushStore, getSettings, updateSettings, resetSettings, addAIQueueItem, updateAIQueueItem, getAIQueue, clearAIQueue, dedupeAIQueueItems, createDocument, deleteDocument, listJobDocuments, bumpDocumentAutoRegenAttempts, getDocumentAutoRegenAttempts, recomputeJobStatusFromDocs, updateDocumentVerification, migrateLinkedInCompanyLocationV1, migrateFabricatedScoresV1, bumpCvVersion, markResponse, recordJobResponse, listApplications, listInterviews } from './database'
+import { computeOutcomeStats } from '../src/outcomeStats'
 import { DEFAULT_SCAN_MIN_MATCH } from './jobSearch'
 import { DEFAULT_EFFORT_DEFAULTS } from '../src/reasoningEffort'
 import { PASSING_REVIEW_SCORE } from './types'
@@ -900,6 +901,36 @@ describe('recordJobResponse', () => {
     expect(interview.type).toBe('video')
     expect(interview.duration_minutes).toBe(60)
     expect(interview.notes).toBe('Panel')
+  })
+
+  it('books one interview per (application, time), so a retried IPC is not a second interview', () => {
+    const { job } = createJob(baseInput)
+    recordJobResponse({ jobId: job.id, kind: 'interview', at: 1_000, interviewAt: 9_000 })
+    // The reply was lost and the renderer sent the same answer again.
+    recordJobResponse({ jobId: job.id, kind: 'interview', at: 1_000, interviewAt: 9_000 })
+    expect(listInterviews()).toHaveLength(1)
+
+    // A different time is a reschedule, and is a real second booking.
+    recordJobResponse({ jobId: job.id, kind: 'interview', at: 1_000, interviewAt: 10_000 })
+    expect(listInterviews()).toHaveLength(2)
+  })
+
+  it('lands in the outcome funnel: a screen is applied and responded, not interviewed', () => {
+    // The seam between the store write and the derived stats: record through
+    // the real store, then compute over the rows it produced.
+    const { job } = createJob(baseInput)
+    recordJobResponse({ jobId: job.id, kind: 'screen', at: 1_000 })
+
+    const stats = computeOutcomeStats(listJobs(), listApplications(), listInterviews())
+    expect(stats.byGrade[0]).toMatchObject({ applied: 1, responded: 1, interviewed: 0 })
+  })
+
+  it('lands in the outcome funnel: an interview is also interviewed', () => {
+    const { job } = createJob(baseInput)
+    recordJobResponse({ jobId: job.id, kind: 'interview', at: 1_000, interviewAt: 9_000 })
+
+    const stats = computeOutcomeStats(listJobs(), listApplications(), listInterviews())
+    expect(stats.byGrade[0]).toMatchObject({ applied: 1, responded: 1, interviewed: 1 })
   })
 
   it('marks the status user-owned so the document recompute cannot undo it', () => {

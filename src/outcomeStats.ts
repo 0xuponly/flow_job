@@ -134,7 +134,6 @@ export function prefillFromEmail(text: string): EmailPrefill {
 interface Row {
   key: string
   job: Job
-  app?: Application
   interviewed: boolean
   responded: boolean
 }
@@ -241,11 +240,20 @@ export function computeOutcomeStats(
 
   for (const job of jobs) {
     const app = appByJob.get(job.id)
-    if (!isApplied(job, app)) continue
-
     const interviewed = hasInterview(job, app, interviews)
+    const withdrew = job.status === 'withdrawn'
+    const hasAnswer = job.response_at != null || interviewed
+    // A withdrawn application is no longer a live attempt, so it would only
+    // depress every rate in the denominator - it can never respond. The
+    // exception is a withdrawal that already left evidence: a response or an
+    // interview happened, so the outcome is real and the row belongs (and the
+    // evidence is itself proof it was applied, even if no apply event was
+    // recorded).
+    if (withdrew && !hasAnswer) continue
+    if (!isApplied(job, app) && !(withdrew && hasAnswer)) continue
+
     const responded = isResponded(job, interviewed)
-    const base = { job, app, interviewed, responded }
+    const base = { job, interviewed, responded }
 
     gradeRows.push({ key: job.match_grade ?? 'ungraded', ...base })
     sourceRows.push({ key: job.source ?? 'unknown', ...base })
