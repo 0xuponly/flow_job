@@ -995,9 +995,14 @@ export default function SettingsPage() {
                     update('salary_floor', Number.isFinite(n) && n > 0 ? n : 0)
                   }}
                 />
+                <label
+                  htmlFor="salary-currency"
+                  style={{ fontSize: 12, color: 'var(--text-muted)' }}
+                >
+                  Currency
+                </label>
                 <input
-                  aria-label="Salary currency"
-                  maxLength={3}
+                  id="salary-currency"
                   placeholder="USD"
                   style={{ width: 70, textTransform: 'uppercase' }}
                   value={settings.salary_currency ?? ''}
@@ -1006,6 +1011,10 @@ export default function SettingsPage() {
                     // letters; anything else is silently dropped to the
                     // country currency. Canonicalize here so a lowercase
                     // code or a stray space cannot lose the user's code.
+                    // No maxLength: the browser would cut a pasted
+                    // " usd" down to " us" BEFORE this runs, leaving a
+                    // two-letter code the store then drops. The slice
+                    // below caps the stripped value instead.
                     update(
                       'salary_currency',
                       e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3)

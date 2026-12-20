@@ -751,7 +751,7 @@ describe('SettingsPage Career goals', () => {
       'Staff Engineer\nEngineering Manager'
     )
     expect(screen.getByLabelText(/^Salary floor$/i)).toHaveValue(150000)
-    expect(screen.getByLabelText(/Salary currency/i)).toHaveValue('EUR')
+    expect(screen.getByLabelText(/^Currency$/i)).toHaveValue('EUR')
   })
 
   it('saves all three through the Profile Save button', async () => {
@@ -760,7 +760,7 @@ describe('SettingsPage Career goals', () => {
       target: { value: 'Staff Engineer\nEngineering Manager' }
     })
     fireEvent.change(screen.getByLabelText(/^Salary floor$/i), { target: { value: '180000' } })
-    fireEvent.change(screen.getByLabelText(/Salary currency/i), { target: { value: 'usd' } })
+    fireEvent.change(screen.getByLabelText(/^Currency$/i), { target: { value: 'usd' } })
     fireEvent.click(screen.getByRole('button', { name: /Save settings/i }))
     await waitFor(() => expect(api.updateSettings).toHaveBeenCalled())
     expect(vi.mocked(api.updateSettings).mock.calls[0][0]).toMatchObject({
@@ -775,13 +775,18 @@ describe('SettingsPage Career goals', () => {
     // else silently falls back to the country currency. So the input
     // itself must never hand it lowercase, spaces or a fourth letter.
     await openProfileTab()
-    const currency = screen.getByLabelText(/Salary currency/i)
+    const currency = screen.getByLabelText(/^Currency$/i)
     fireEvent.change(currency, { target: { value: 'e' } })
     expect(currency).toHaveValue('E')
     fireEvent.change(currency, { target: { value: 'eur ' } })
     expect(currency).toHaveValue('EUR')
     fireEvent.change(currency, { target: { value: 'euros' } })
     expect(currency).toHaveValue('EUR')
+    // A pasted code with a leading space must survive whole. maxLength
+    // would have cut " usd" to " us" before the handler ran, leaving a
+    // two-letter code the store drops.
+    fireEvent.change(currency, { target: { value: ' usd' } })
+    expect(currency).toHaveValue('USD')
   })
 
   it('treats 0 as off and never writes NaN', async () => {
@@ -793,5 +798,17 @@ describe('SettingsPage Career goals', () => {
     // Clearing the number input is the path that used to produce NaN.
     fireEvent.change(floor, { target: { value: '' } })
     expect(floor).toHaveValue(0)
+    // jsdom sanitizes a non-numeric value on a number input to '', which
+    // reaches the handler as the same NaN path.
+    fireEvent.change(floor, { target: { value: 'abc' } })
+    expect(floor).toHaveValue(0)
+    // A negative floor is meaningless (0 already means off) and the store
+    // would clamp it anyway; the input must not write it in the first place.
+    fireEvent.change(floor, { target: { value: '-5' } })
+    expect(floor).toHaveValue(0)
+    // And the number that is actually saved is 0, not NaN or a string.
+    fireEvent.click(screen.getByRole('button', { name: /Save settings/i }))
+    await waitFor(() => expect(api.updateSettings).toHaveBeenCalled())
+    expect(vi.mocked(api.updateSettings).mock.calls[0][0]).toMatchObject({ salary_floor: 0 })
   })
 })
