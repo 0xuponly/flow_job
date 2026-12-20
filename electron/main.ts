@@ -196,6 +196,7 @@ import type {
   NotificationSource,
   NotificationJobContext,
   QueueItemView,
+  RecordJobResponseInput,
   ScanFilters,
   ScanResult,
   Settings,
@@ -462,6 +463,12 @@ function registerIpc(): void {
   })
   ipcMain.handle('jobs:update', (_e, id: number, fields: Partial<CreateJobInput & { status: JobStatus }>) =>
     db.updateJob(id, fields)
+  )
+  // One write for a whole employer response (status, first-response stamp,
+  // application note, interview). See database.ts `recordJobResponse` for
+  // why it is not four IPC calls from the page.
+  ipcMain.handle('jobs:recordResponse', (_e, input: RecordJobResponseInput) =>
+    db.recordJobResponse(input)
   )
   ipcMain.handle('jobs:delete', (_e, id: number) => {
     const out = db.deleteJob(id)

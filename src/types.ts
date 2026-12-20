@@ -111,6 +111,20 @@ export interface Interview {
   created_at: string
 }
 
+/**
+ * The one write behind "record response" on the job page. `at` is when the
+ * answer arrived (first one wins), and `interviewAt` is when the interview
+ * happens when `kind` is 'interview' — a different moment, possibly weeks
+ * later. Mirrors the same interface in electron/types.ts.
+ */
+export interface RecordJobResponseInput {
+  jobId: number
+  kind: 'rejected' | 'screen' | 'interview' | 'offer'
+  at: number
+  note?: string
+  interviewAt?: number
+}
+
 export interface ApiModelConfig {
   id: string
   name: string

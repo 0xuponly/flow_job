@@ -15,6 +15,7 @@ import type {
   NotificationJobContext,
   QueueItemView,
   QueueRunningItem,
+  RecordJobResponseInput,
   ScanFilters,
   ScanResult,
   ScanStatus,
@@ -50,6 +51,9 @@ export interface Api {
   getOrCreateApplication: (jobId: number) => Promise<Application>
   updateApplication: (id: number, fields: Partial<Application>) => Promise<Application>
   markApplied: (id: number, method: string, email?: string, name?: string) => Promise<Application>
+  // The whole employer answer in one store write; see database.ts
+  // `recordJobResponse`.
+  recordJobResponse: (input: RecordJobResponseInput) => Promise<Job>
   listFollowUps: (includeCompleted?: boolean) => Promise<(FollowUp & { job_title: string; company: string })[]>
   createFollowUp: (appId: number, dueDate: string, type: FollowUp['type'], message?: string) => Promise<FollowUp>
   completeFollowUp: (id: number) => Promise<FollowUp>
@@ -227,6 +231,7 @@ const api: Api = {
   updateApplication: (id, fields) => ipcRenderer.invoke('applications:update', id, fields),
   markApplied: (id, method, email, name) =>
     ipcRenderer.invoke('applications:markApplied', id, method, email, name),
+  recordJobResponse: (input) => ipcRenderer.invoke('jobs:recordResponse', input),
   listFollowUps: (includeCompleted) => ipcRenderer.invoke('followUps:list', includeCompleted),
   createFollowUp: (appId, dueDate, type, message) =>
     ipcRenderer.invoke('followUps:create', appId, dueDate, type, message),

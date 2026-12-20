@@ -28,6 +28,7 @@ import type {
   JobStatus,
   NotificationRow,
   ProviderCall,
+  RecordJobResponseInput,
   Settings
 } from './types'
 
@@ -841,10 +842,6 @@ export function getJob(id: number): Job | undefined {
   return job
 }
 
-export function getApplication(id: number): Application | undefined {
-  return loadStore().applications.find((a) => a.id === id)
-}
-
 export function findDuplicateJob(input: CreateJobInput): Job | undefined {
   const s = loadStore()
   const urlDk = input.url ? dedupKey(input.url) : null
@@ -1382,8 +1379,100 @@ export function markResponse(jobId: number, responseAt?: number): void {
   const idx = s.jobs.findIndex((j) => j.id === jobId)
   if (idx === -1) return
   const existing = s.jobs[idx]
-  s.jobs[idx] = { ...existing, response_at: ts, updated_at: now() }
+  // Set-once, keeping the earliest stamp: response_at is when the employer
+  // FIRST answered, so a later answer (an interview after a screen) must not
+  // move it forward. The min also lets a backdated answer correct a stamp
+  // taken earlier.
+  const stamp = existing.response_at == null ? ts : Math.min(existing.response_at, ts)
+  if (existing.response_at === stamp) return
+  s.jobs[idx] = { ...existing, response_at: stamp, updated_at: now() }
   persistStore()
+}
+
+const RESPONSE_KIND_STATUS: Record<RecordJobResponseInput['kind'], JobStatus> = {
+  rejected: 'rejected',
+  screen: 'follow_up',
+  interview: 'interviewing',
+  offer: 'offer'
+}
+
+/**
+ * Record an employer's answer as ONE store transaction: pipeline status,
+ * first-response time, the application row, and the interview a response can
+ * schedule.
+ *
+ * These used to be four independent IPC writes from the job page
+ * (`updateJob`, `queueMarkResponse`, `updateApplication`,
+ * `createInterview`). A failure between them left the job half-recorded, and
+ * a retry re-appended the note or booked a second interview. One load, one
+ * in-place mutation, one persist is what "atomic" means in this file (see the
+ * tailor queue helpers below): the whole answer lands, or nothing does.
+ */
+export function recordJobResponse(input: RecordJobResponseInput): Job {
+  const status = RESPONSE_KIND_STATUS[input.kind]
+  const s = loadStore()
+
+  const jobIdx = s.jobs.findIndex((j) => j.id === input.jobId)
+  if (jobIdx === -1) throw new Error('Job not found')
+  const job = s.jobs[jobIdx]
+  s.jobs[jobIdx] = {
+    ...job,
+    status,
+    // Same set-once rule as markResponse: the funnel needs the FIRST answer.
+    response_at: job.response_at == null ? input.at : Math.min(job.response_at, input.at),
+    // Like updateJob's explicit status writes, this status is user-owned:
+    // a later document review must not recompute it back to 'ready'.
+    manual_status: status !== job.status ? 1 : job.manual_status,
+    updated_at: now()
+  }
+
+  // One application per job, upserted rather than assumed to exist.
+  let appIdx = s.applications.findIndex((a) => a.job_id === input.jobId)
+  if (appIdx === -1) {
+    s.applications.push({
+      id: nextId(),
+      job_id: input.jobId,
+      status,
+      applied_at: null,
+      method: null,
+      contact_email: null,
+      contact_name: null,
+      notes: null,
+      cv_document_id: null,
+      cover_letter_document_id: null,
+      created_at: now(),
+      updated_at: now()
+    })
+    appIdx = s.applications.length - 1
+  }
+  const app = s.applications[appIdx]
+  const note = input.note?.trim() || null
+  // Append unless it is already the last line: a retry or a double click is
+  // the same answer, and the notes are a running history, not a slot.
+  const notes = note && app.notes !== note && !app.notes?.endsWith(`\n${note}`)
+    ? (app.notes ? `${app.notes}\n${note}` : note)
+    : app.notes
+  s.applications[appIdx] = { ...app, status, notes, updated_at: now() }
+
+  if (input.kind === 'interview') {
+    // The interview is its own event with its own time: the answer may be
+    // today and the interview next week.
+    s.interviews.push({
+      id: nextId(),
+      application_id: app.id,
+      scheduled_at: new Date(input.interviewAt ?? Date.now()).toISOString(),
+      duration_minutes: 60,
+      type: 'video',
+      location: null,
+      interviewer: null,
+      notes: note,
+      outcome: 'scheduled',
+      created_at: now()
+    })
+  }
+
+  persistStore()
+  return s.jobs[jobIdx]
 }
 
 // Tailor queue helpers (Task 3). Used by electron/tailorJobDocs.ts to land

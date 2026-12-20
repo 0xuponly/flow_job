@@ -17,6 +17,7 @@ import type {
   NotificationJobContext,
   QueueItemView,
   QueueRunningItem,
+  RecordJobResponseInput,
   ScanFilters,
   ScanResult,
   ScanStatus,
@@ -55,6 +56,10 @@ export interface Api {
   getOrCreateApplication: (jobId: number) => Promise<Application>
   updateApplication: (id: number, fields: Partial<Application>) => Promise<Application>
   markApplied: (id: number, method: string, email?: string, name?: string) => Promise<Application>
+  // The whole employer answer in one store write (status, first-response
+  // stamp, application note, interview). See electron/database.ts
+  // `recordJobResponse`.
+  recordJobResponse: (input: RecordJobResponseInput) => Promise<Job>
   listFollowUps: (includeCompleted?: boolean) => Promise<(FollowUp & { job_title: string; company: string })[]>
   createFollowUp: (appId: number, dueDate: string, type: FollowUp['type'], message?: string) => Promise<FollowUp>
   completeFollowUp: (id: number) => Promise<FollowUp>

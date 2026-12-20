@@ -8,7 +8,7 @@ import { AtsKeywordPanel } from '../components/AtsKeywordPanel'
 import RuleCheckList from '../components/RuleCheckList'
 import { extractRulesFromFeedback } from '../documentRules'
 import { notify } from '../components/Notifications'
-import type { Application, Document, Job, JobStatus, KeywordCategory, KeywordResult } from '../types'
+import type { Application, Document, Job, JobStatus, KeywordCategory, KeywordResult, RecordJobResponseInput } from '../types'
 import { AUTO_REGEN_MIN_FIT, PASSING_REVIEW_SCORE, STATUS_COLORS, STATUS_LABELS } from '../types'
 import { EMPLOYMENT_TYPES, EMPLOYMENT_TYPE_LABELS, WORK_MODES, formatEmploymentType } from '../employmentType'
 import { enqueueFitRecompute, isJobInFitQueue } from '../fitQueue'
@@ -59,19 +59,12 @@ function docLabel(doc: Document): string {
   return `${doc.type === 'cv' ? 'CV' : 'Cover letter'} #${doc.id}`
 }
 
-// What an employer's answer does to the pipeline. `screen` means a human
-// answered but nothing is scheduled yet, which is exactly the `follow_up`
-// state (we are waiting on them); the rest name themselves. There is no
-// "no answer yet" entry on purpose: opening this modal is the user saying
-// an answer arrived, so the kind is the one thing the form must ask.
-const KIND_TO_STATUS = {
-  rejected: 'rejected',
-  screen: 'follow_up',
-  interview: 'interviewing',
-  offer: 'offer'
-} as const
+// The kinds a response can be. The kind → pipeline status mapping lives in
+// the main process (`recordJobResponse`), which owns the write; the page only
+// needs the labels and the form.
+const RESPONSE_KINDS: RecordJobResponseInput['kind'][] = ['rejected', 'screen', 'interview', 'offer']
 
-type ResponseKind = keyof typeof KIND_TO_STATUS
+type ResponseKind = RecordJobResponseInput['kind']
 
 const RESPONSE_KIND_LABELS: Record<ResponseKind, string> = {
   rejected: 'Rejected',
@@ -93,6 +86,12 @@ function localDateValue(d: Date): string {
 
 function localDateTimeValue(d: Date): string {
   return `${localDateValue(d)}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+}
+
+// An interview is a future event, so its default is an hour out rather than
+// the instant the response is being recorded.
+function defaultInterviewTime(): string {
+  return localDateTimeValue(new Date(Date.now() + 60 * 60 * 1000))
 }
 
 // A date input is a local calendar day, so it is parsed as local midnight.
@@ -126,7 +125,7 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
   const [responseNote, setResponseNote] = useState('')
   // The interview's own clock, separate from the response date: the answer
   // arrives today, the interview may be next week.
-  const [interviewAt, setInterviewAt] = useState(localDateTimeValue(new Date()))
+  const [interviewAt, setInterviewAt] = useState(defaultInterviewTime())
   const [savingResponse, setSavingResponse] = useState(false)
   const [editing, setEditing] = useState(false)
   const [editTitle, setEditTitle] = useState(job.title)
@@ -712,14 +711,15 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
     await load()
   }
 
-  // Reset the form each time it opens: the defaults are "today"/"now", and a
-  // second response must not inherit the first one's note or interview slot.
+  // Reset the form each time it opens: the defaults are "today"/"an hour
+  // out", and a second response must not inherit the first one's note or
+  // interview slot.
   function openResponseModal() {
     const now = new Date()
     setResponseKind('screen')
     setResponseDate(localDateValue(now))
     setResponseNote('')
-    setInterviewAt(localDateTimeValue(now))
+    setInterviewAt(defaultInterviewTime())
     setShowResponse(true)
   }
 
@@ -727,32 +727,18 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
     if (savingResponse) return
     setSavingResponse(true)
     try {
-      const status = KIND_TO_STATUS[responseKind]
-      const at = dateInputToMs(responseDate)
-      // Status and response time are two writes because they are two facts:
-      // where the pipeline stands, and when the employer first answered. The
-      // funnel reads response_at, so the status alone would leave it blind.
-      await api.updateJob(job.id, { status })
-      await api.queueMarkResponse(job.id, at)
-      const app = await api.getOrCreateApplication(job.id)
-      await api.updateApplication(app.id, {
-        status,
-        // Appended, never replaced: the application's notes are the running
-        // history and the apply step may already have written to them.
-        notes: responseNote ? `${app.notes ? `${app.notes}\n` : ''}${responseNote}` : app.notes
+      // One store action, not four IPC writes: a failure between them used
+      // to leave the job half-recorded and a retry duplicated the note or
+      // the interview. The main process owns the kind → status mapping.
+      await api.recordJobResponse({
+        jobId: job.id,
+        kind: responseKind,
+        at: dateInputToMs(responseDate),
+        note: responseNote.trim() || undefined,
+        ...(responseKind === 'interview'
+          ? { interviewAt: interviewAt ? new Date(interviewAt).getTime() : Date.now() }
+          : {})
       })
-      if (responseKind === 'interview') {
-        const scheduledAt = interviewAt ? new Date(interviewAt) : new Date()
-        await api.createInterview(
-          app.id,
-          scheduledAt.toISOString(),
-          'video',
-          60,
-          undefined,
-          undefined,
-          responseNote || undefined
-        )
-      }
       setShowResponse(false)
       await load()
     } catch (err) {
@@ -762,6 +748,9 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
         fullMessage: errorText(err),
         job: jobContext(currentJob)
       })
+      // Re-read even on failure: if the write landed and only its reply was
+      // lost, the page must show that rather than the state before it.
+      await load()
     } finally {
       setSavingResponse(false)
     }
@@ -1011,6 +1000,13 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
   // Read the ATS view once: `ats` may be a lazy getter on the result, and
   // both the guard and the child prop want the same value.
   const ats = structuredResult?.ats
+  // The most recent note on the application (the apply step, then each
+  // recorded response), shown beside the response date.
+  const lastApplicationNote = application?.notes
+    ?.split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .pop() ?? null
   // The legacy category chips. Rendered under the ATS panel when there is
   // one, and directly when there is not (the design's fallback rule:
   // "empty ATS set: consumers fall back to the legacy keywords list").
@@ -1599,16 +1595,21 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
               </>
             )}
             {/* response_at is the funnel's raw material; showing it here is
-                the only place a person can see that the answer was recorded. */}
+                the only place a person can see that the answer was recorded.
+                The last note line rides along so a recorded note is not
+                write-only. */}
             {currentJob.response_at != null && (
               <p style={{ fontSize: 13, marginTop: 6 }}>
                 Response received {new Date(currentJob.response_at).toLocaleDateString()}
+                {lastApplicationNote && (
+                  <span style={{ color: 'var(--text-muted)' }}> · {lastApplicationNote}</span>
+                )}
               </p>
             )}
             {/* Reachable while waiting on the employer (applied / follow-up)
                 so a screen can be followed by an interview. Once the pipeline
                 is past that, the response is already known. */}
-            {(job.status === 'applied' || job.status === 'follow_up') && (
+            {(currentJob.status === 'applied' || currentJob.status === 'follow_up') && (
               <button
                 className="btn btn-secondary btn-sm"
                 style={{ marginTop: 8 }}
@@ -1679,7 +1680,7 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
             value={responseKind}
             onChange={(e) => setResponseKind(e.target.value as ResponseKind)}
           >
-            {(Object.keys(KIND_TO_STATUS) as ResponseKind[]).map((kind) => (
+            {RESPONSE_KINDS.map((kind) => (
               <option key={kind} value={kind}>{RESPONSE_KIND_LABELS[kind]}</option>
             ))}
           </select>
@@ -1690,6 +1691,8 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
             type="date"
             aria-label="Response date"
             value={responseDate}
+            // An answer cannot arrive in the future.
+            max={localDateValue(new Date())}
             onChange={(e) => setResponseDate(e.target.value)}
           />
         </div>

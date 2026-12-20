@@ -1254,13 +1254,16 @@ describe('5. the five previously-fixed defects are still fixed', () => {
     // And back (-19) when the follow-up response stamp was deleted: a
     // follow-up is the user nudging the employer, not the employer
     // answering. Same cross-check, same answer again.
+    //
+    // Then (+7) when the job page's four response writes became one
+    // `jobs:recordResponse` handler. Same cross-check, same answer.
     expect(rows.filter((r) => r.manual).map((r) => `${r.where}:${r.line}`).sort()).toEqual([
       'electron/aiQueue.ts:1176',
       'electron/aiQueue.ts:1178',
-      'electron/main.ts:1010',
-      'electron/main.ts:723',
-      'electron/main.ts:764',
-      'electron/main.ts:955'
+      'electron/main.ts:1017',
+      'electron/main.ts:730',
+      'electron/main.ts:771',
+      'electron/main.ts:962'
     ])
     expect(rows.filter((r) => !r.manual).map((r) => `${r.where}:${r.line}`).sort()).toEqual([
       'electron/aiQueue.ts:1035',
@@ -1270,8 +1273,8 @@ describe('5. the five previously-fixed defects are still fixed', () => {
       'electron/docsAutoQueue.ts:333',
       'electron/fitAutoScore.ts:191',
       'electron/fitScorer.ts:137',
-      'electron/main.ts:746',
-      'electron/main.ts:975'
+      'electron/main.ts:753',
+      'electron/main.ts:982'
     ])
 
     // Polarity, checked against the source rather than the table: each

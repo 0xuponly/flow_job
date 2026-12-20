@@ -101,6 +101,8 @@ import {
   createDocument,
   createJob,
   getAIQueue,
+  getJob,
+  getOrCreateApplication,
   listDocuments,
   reloadStore,
   updateJob,
@@ -236,6 +238,25 @@ describe('real IPC handlers with every auto_queue_* switch OFF', () => {
     row.attempts = 5
     invoke('aiQueue:retry', row.id)
     expect(getAIQueue().find((q) => q.id === row.id)!.status).toBe('pending')
+  })
+})
+
+describe('a follow-up is the user nudging, not the employer answering', () => {
+  it('does not stamp response_at when a follow-up is created', async () => {
+    // `followUps:create` used to write response_at = now on an applied,
+    // unanswered job, on the theory that following up was "the moment we
+    // first hear back". It is the moment the USER wrote to THEM, so the
+    // outcome funnel counted the user's own nudge as an employer response.
+    // Responses are recorded explicitly from the job page now, and this
+    // pins that the old hook stays gone.
+    const jobId = addJob()
+    updateJob(jobId, { status: 'applied' })
+    const app = getOrCreateApplication(jobId)
+
+    const followUp = await invoke('followUps:create', app.id, '2026-01-01', 'email', 'nudge') as { id: number }
+
+    expect(followUp.id).toBeGreaterThan(0)
+    expect(getJob(jobId)!.response_at ?? null).toBeNull()
   })
 })
 

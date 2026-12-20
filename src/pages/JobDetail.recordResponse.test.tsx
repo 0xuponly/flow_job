@@ -4,14 +4,14 @@
  * The outcome funnel is only as real as `response_at`, and this modal is
  * the one place a person can state it. What these pin:
  *
- *  - a kind maps to BOTH the job status and the application status, and
- *    the response timestamp is stamped through `queueMarkResponse`
- *    (the same IPC the apply queue uses), so the funnel and the pipeline
- *    cannot disagree about whether the employer answered;
- *  - the interview's scheduled time is its own input. The response is
- *    when the employer answered; the interview is when it happens, and a
- *    response today may schedule one next week. Reusing the response date
- *    would silently book the interview in the past;
+ *  - the whole answer is ONE store action (`recordJobResponse`). The four
+ *    independent writes it replaced could half-succeed, and a retry then
+ *    re-appended the note or booked a second interview;
+ *  - the date input is a local calendar day, asserted by its fields rather
+ *    than by re-parsing the string with the same rule under test;
+ *  - the interview's scheduled time is its own input. The response is when
+ *    the employer answered; the interview is when it happens, and a
+ *    response today may schedule one next week;
  *  - the button survives a first response (the `follow_up` state) so a
  *    screen can be followed by an interview, and disappears once the
  *    pipeline is in a later state where the response is already known.
@@ -45,8 +45,7 @@ function installApi(overrides: Record<string, unknown>): void {
     getJob: vi.fn(async () => job()),
     updateApplication: vi.fn(async () => ({ id: 1 })),
     updateJob: vi.fn(async () => job()),
-    queueMarkResponse: vi.fn(async () => undefined),
-    createInterview: vi.fn(async () => ({ id: 1 })),
+    recordJobResponse: vi.fn(async () => job()),
     verifyDocument: vi.fn(async () => ({ kind: 'review', score: 90, passed: true, feedback: 'ok' })),
     tailorDocument: vi.fn(async () => ({ queued: true })),
     extractJobKeywords: vi.fn(async () => ({ keywords: [], refinedByLlm: false, unknownPhrases: [] })),
@@ -82,6 +81,30 @@ async function openResponseModal(): Promise<void> {
   fireEvent.click(await screen.findByRole('button', { name: 'Record response' }))
 }
 
+interface Recorded {
+  jobId: number
+  kind: string
+  at: number
+  note?: string
+  interviewAt?: number
+}
+
+/** A `recordJobResponse` mock that keeps the input it was handed. */
+function recording(): { mock: ReturnType<typeof vi.fn>; last: () => Recorded } {
+  let last: Recorded | null = null
+  const mock = vi.fn(async (input: Recorded) => {
+    last = input
+    return job()
+  })
+  return {
+    mock,
+    last: () => {
+      if (!last) throw new Error('recordJobResponse was never called')
+      return last
+    }
+  }
+}
+
 beforeAll(() => {
   ;(globalThis as unknown as { ResizeObserver: typeof ResizeObserver }).ResizeObserver = class {
     observe() {}
@@ -94,42 +117,64 @@ beforeEach(() => cleanup())
 afterEach(() => cleanup())
 
 describe('recording a response', () => {
-  it('records a rejection as a status change plus a response timestamp', async () => {
+  it('records a rejection as one atomic action, not four writes', async () => {
+    const recorder = recording()
     const updateJob = vi.fn(async () => job())
     const queueMarkResponse = vi.fn(async () => undefined)
     const updateApplication = vi.fn(async () => ({ id: 1 }))
+    const createInterview = vi.fn(async () => ({ id: 1 }))
     installApi({
+      recordJobResponse: recorder.mock,
       updateJob,
       queueMarkResponse,
       updateApplication,
-      getOrCreateApplication: vi.fn(async () => ({ id: 7, job_id: 1, notes: 'Applied via portal' }))
+      createInterview
     })
     renderDetail()
     await openResponseModal()
+
+    // "No answer yet" is deliberately absent: opening this modal is the
+    // user saying an answer arrived, so the kind is the one thing to ask.
+    expect(screen.queryByRole('option', { name: /no answer/i })).not.toBeInTheDocument()
 
     fireEvent.change(screen.getByLabelText('Response kind'), { target: { value: 'rejected' } })
     fireEvent.change(screen.getByLabelText('Response date'), { target: { value: '2026-03-04' } })
     fireEvent.change(screen.getByLabelText('Response note'), { target: { value: 'Position filled' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save response' }))
 
-    await waitFor(() => expect(updateJob).toHaveBeenCalledWith(1, { status: 'rejected' }))
-    // Local midnight, because the date input is a local calendar day; the
-    // bare `YYYY-MM-DD` parse would be UTC and could display as the day before.
-    expect(queueMarkResponse).toHaveBeenCalledWith(1, new Date('2026-03-04T00:00:00').getTime())
-    // The application's notes are the running history, so the response note
-    // is appended rather than replacing what the apply step wrote.
-    expect(updateApplication).toHaveBeenCalledWith(7, {
-      status: 'rejected',
-      notes: 'Applied via portal\nPosition filled'
+    await waitFor(() => expect(recorder.mock).toHaveBeenCalled())
+    expect(recorder.last()).toMatchObject({
+      jobId: 1,
+      kind: 'rejected',
+      note: 'Position filled'
     })
+    // The date input is a local calendar day. Assert the fields it showed
+    // rather than re-parsing '2026-03-04' with the same rule under test: a
+    // UTC parse in both the code and the expectation would agree with each
+    // other and still display the wrong day.
+    const at = new Date(recorder.last().at)
+    expect(at.getFullYear()).toBe(2026)
+    expect(at.getMonth()).toBe(2)
+    expect(at.getDate()).toBe(4)
+    expect(at.getHours()).toBe(0)
+
+    // One store action: none of the independent writes it replaced ran.
+    expect(updateJob).not.toHaveBeenCalled()
+    expect(queueMarkResponse).not.toHaveBeenCalled()
+    expect(updateApplication).not.toHaveBeenCalled()
+    expect(createInterview).not.toHaveBeenCalled()
   })
 
-  it('schedules an interview at its own time, not at the response date', async () => {
-    const createInterview = vi.fn(async () => ({ id: 5 }))
-    const queueMarkResponse = vi.fn(async () => undefined)
-    installApi({ createInterview, queueMarkResponse })
+  it('sends the interview time as its own field, not the response date', async () => {
+    const recorder = recording()
+    installApi({ recordJobResponse: recorder.mock })
     renderDetail()
     await openResponseModal()
+
+    // The response date caps at today (an answer cannot arrive in the
+    // future), and its default is today.
+    const dateInput = screen.getByLabelText('Response date') as HTMLInputElement
+    expect(dateInput.max).toBe(dateInput.value)
 
     fireEvent.change(screen.getByLabelText('Response kind'), { target: { value: 'interview' } })
     fireEvent.change(screen.getByLabelText('Response date'), { target: { value: '2026-03-04' } })
@@ -138,19 +183,36 @@ describe('recording a response', () => {
     fireEvent.change(screen.getByLabelText('Response note'), { target: { value: 'Panel interview' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save response' }))
 
-    await waitFor(() =>
-      expect(createInterview).toHaveBeenCalledWith(
-        1,
-        new Date('2026-04-12T15:30').toISOString(),
-        'video',
-        60,
-        undefined,
-        undefined,
-        'Panel interview'
-      )
-    )
-    // The response itself is still stamped with the day it was received.
-    expect(queueMarkResponse).toHaveBeenCalledWith(1, new Date('2026-03-04T00:00:00').getTime())
+    await waitFor(() => expect(recorder.mock).toHaveBeenCalled())
+    const input = recorder.last()
+    expect(input.kind).toBe('interview')
+    expect(input.note).toBe('Panel interview')
+    // The response keeps its own day...
+    const at = new Date(input.at)
+    expect(at.getMonth()).toBe(2)
+    expect(at.getDate()).toBe(4)
+    // ...and the interview is the local wall-clock time that was typed.
+    const interview = new Date(input.interviewAt as number)
+    expect(interview.getFullYear()).toBe(2026)
+    expect(interview.getMonth()).toBe(3)
+    expect(interview.getDate()).toBe(12)
+    expect(interview.getHours()).toBe(15)
+    expect(interview.getMinutes()).toBe(30)
+  })
+
+  it('defaults the interview to an hour from now, not to the response instant', async () => {
+    installApi({})
+    renderDetail()
+    await openResponseModal()
+    fireEvent.change(screen.getByLabelText('Response kind'), { target: { value: 'interview' } })
+
+    const input = screen.getByLabelText('Interview time') as HTMLInputElement
+    const minutesAhead = (new Date(input.value).getTime() - Date.now()) / 60_000
+    // An interview is a future event; "now" would book it in the past by the
+    // time the user finished typing. Loose bounds: only the direction and
+    // rough size are the claim, not the exact clock reading.
+    expect(minutesAhead).toBeGreaterThan(30)
+    expect(minutesAhead).toBeLessThan(90)
   })
 
   it('keeps the button reachable after a first response while still in follow-up', async () => {
@@ -161,31 +223,40 @@ describe('recording a response', () => {
     expect(await screen.findByRole('button', { name: 'Record response' })).toBeInTheDocument()
   })
 
-  it('disables save while the writes are in flight', async () => {
+  it('disables save while the write is in flight', async () => {
     let release: () => void = () => {}
     const held = new Promise<void>((resolve) => { release = resolve })
-    installApi({ updateJob: vi.fn(() => held.then(() => job())) })
+    installApi({ recordJobResponse: vi.fn(() => held.then(() => job())) })
     renderDetail()
     await openResponseModal()
 
     fireEvent.click(screen.getByRole('button', { name: 'Save response' }))
-    // A second click while the first is still writing would stamp the
-    // response twice and append the note twice.
+    // A second click while the first is still writing would record the same
+    // answer twice.
     expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled()
 
     release()
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Saving…' })).not.toBeInTheDocument())
   })
 
-  it('shows the recorded response and hides the button once the pipeline moved past follow-up', async () => {
+  it('shows the recorded response with its note, and hides the button past follow-up', async () => {
     const responseAt = new Date('2026-02-02T10:00:00').getTime()
     const stored = job({ status: 'offer', response_at: responseAt })
-    installApi({ getJob: vi.fn(async () => stored) })
+    installApi({
+      getJob: vi.fn(async () => stored),
+      getOrCreateApplication: vi.fn(async () => ({
+        id: 1,
+        job_id: 1,
+        notes: 'Recruiter called\nOffer sent'
+      }))
+    })
     renderDetail({ status: 'offer', response_at: responseAt })
 
     expect(
       await screen.findByText(`Response received ${new Date(responseAt).toLocaleDateString()}`)
     ).toBeInTheDocument()
+    // The last note line is surfaced, so the recorded note is not write-only.
+    expect(screen.getByText(/Offer sent/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Record response' })).not.toBeInTheDocument()
   })
 })

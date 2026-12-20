@@ -29,7 +29,7 @@ vi.mock('electron', () => ({
 // Load the database AFTER the electron override above is in place.
 import { existsSync, unlinkSync, mkdirSync, readFileSync } from 'fs'
 import { join } from 'path'
-import { createJob, updateJob, getJob, listJobs, reloadStore, flushStore, getSettings, updateSettings, resetSettings, addAIQueueItem, updateAIQueueItem, getAIQueue, clearAIQueue, dedupeAIQueueItems, createDocument, deleteDocument, listJobDocuments, bumpDocumentAutoRegenAttempts, getDocumentAutoRegenAttempts, recomputeJobStatusFromDocs, updateDocumentVerification, migrateLinkedInCompanyLocationV1, migrateFabricatedScoresV1, bumpCvVersion } from './database'
+import { createJob, updateJob, getJob, listJobs, reloadStore, flushStore, getSettings, updateSettings, resetSettings, addAIQueueItem, updateAIQueueItem, getAIQueue, clearAIQueue, dedupeAIQueueItems, createDocument, deleteDocument, listJobDocuments, bumpDocumentAutoRegenAttempts, getDocumentAutoRegenAttempts, recomputeJobStatusFromDocs, updateDocumentVerification, migrateLinkedInCompanyLocationV1, migrateFabricatedScoresV1, bumpCvVersion, markResponse, recordJobResponse, listApplications, listInterviews } from './database'
 import { DEFAULT_SCAN_MIN_MATCH } from './jobSearch'
 import { DEFAULT_EFFORT_DEFAULTS } from '../src/reasoningEffort'
 import { PASSING_REVIEW_SCORE } from './types'
@@ -831,5 +831,87 @@ describe('migrateFabricatedScoresV1', () => {
     expect(migrateFabricatedScoresV1()).toEqual({ cleared: 0 })
     expect(getJob(llm.id)!.score).toBe(0.31)
     expect(getJob(other.id)!.score).toBe(0.74)
+  })
+})
+
+describe('markResponse is set-once', () => {
+  it('keeps the first answer when a second response arrives', () => {
+    // The funnel counts jobs that answered; a later interview must not move
+    // the date forward and make the first answer look slower than it was.
+    const { job } = createJob(baseInput)
+    markResponse(job.id, 1_000)
+    markResponse(job.id, 2_000)
+    expect(getJob(job.id)!.response_at).toBe(1_000)
+  })
+
+  it('accepts an earlier stamp, so a backdated answer wins', () => {
+    const { job } = createJob(baseInput)
+    markResponse(job.id, 2_000)
+    markResponse(job.id, 1_000)
+    expect(getJob(job.id)!.response_at).toBe(1_000)
+  })
+})
+
+describe('recordJobResponse', () => {
+  it('records the answer in one write: status, first response, application and note', () => {
+    const { job } = createJob(baseInput)
+    const updated = recordJobResponse({
+      jobId: job.id,
+      kind: 'screen',
+      at: 1_000,
+      note: 'Recruiter called'
+    })
+
+    expect(updated.status).toBe('follow_up')
+    expect(updated.response_at).toBe(1_000)
+    const apps = listApplications().filter((a) => a.job_id === job.id)
+    expect(apps).toHaveLength(1)
+    expect(apps[0].status).toBe('follow_up')
+    expect(apps[0].notes).toBe('Recruiter called')
+  })
+
+  it('does not move the first response or duplicate the note on a second answer', () => {
+    // screen, then interview: the pipeline advances, the first-answer date
+    // stays, and the same note is not appended twice (a retry or a double
+    // click is the same answer).
+    const { job } = createJob(baseInput)
+    recordJobResponse({ jobId: job.id, kind: 'screen', at: 1_000, note: 'Recruiter called' })
+    recordJobResponse({ jobId: job.id, kind: 'interview', at: 2_000, note: 'Recruiter called' })
+
+    const fresh = getJob(job.id)!
+    expect(fresh.status).toBe('interviewing')
+    expect(fresh.response_at).toBe(1_000)
+    const app = listApplications().find((a) => a.job_id === job.id)!
+    expect(app.notes).toBe('Recruiter called')
+  })
+
+  it('schedules an interview at its own time, with the note attached', () => {
+    const { job } = createJob(baseInput)
+    recordJobResponse({
+      jobId: job.id,
+      kind: 'interview',
+      at: 1_000,
+      interviewAt: 9_000,
+      note: 'Panel'
+    })
+
+    const [interview] = listInterviews()
+    expect(interview.scheduled_at).toBe(new Date(9_000).toISOString())
+    expect(interview.type).toBe('video')
+    expect(interview.duration_minutes).toBe(60)
+    expect(interview.notes).toBe('Panel')
+  })
+
+  it('marks the status user-owned so the document recompute cannot undo it', () => {
+    // updateJob sets manual_status for the same reason; bypassing it here
+    // would let a later review of the CV flip "rejected" back to "ready".
+    const { job } = createJob(baseInput)
+    recordJobResponse({ jobId: job.id, kind: 'rejected', at: 1_000 })
+    expect(getJob(job.id)!.manual_status).toBe(1)
+  })
+
+  it('rejects a job that no longer exists instead of writing an orphan application', () => {
+    expect(() => recordJobResponse({ jobId: 999_999, kind: 'offer', at: 1_000 })).toThrow('Job not found')
+    expect(listApplications().filter((a) => a.job_id === 999_999)).toHaveLength(0)
   })
 })

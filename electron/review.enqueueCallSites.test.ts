@@ -199,12 +199,12 @@ const INVENTORY: Record<string, { line: number; manual: boolean; present?: boole
   // of the audit being that both columns are read off the tree rather than
   // promised in prose.
   'electron/main.ts': [
-    { line: 723, manual: true, present: true, why: 'documents:verify — the Review button' },
-    { line: 746, manual: false, why: 'documents:autoVerify — the job page\'s MOUNT SWEEP. The app\'s own review work: no provenance, no grant, and gated by auto_queue_verify_* like any other automatic review' },
-    { line: 764, manual: true, present: true, why: 'documents:regenerateSection — the Regenerate button' },
-    { line: 955, manual: true, present: true, why: 'ai:tailor — Tailor / Generate, likewise' },
-    { line: 975, manual: false, why: 'ai:autoTailor — the same sweep\'s regeneration loop. Automatic for both halves of the misclassification' },
-    { line: 1010, manual: true, present: true, why: 'tailor:quickApply — Quick Apply, which has NO direct call at all' }
+    { line: 730, manual: true, present: true, why: 'documents:verify — the Review button' },
+    { line: 753, manual: false, why: 'documents:autoVerify — the job page\'s MOUNT SWEEP. The app\'s own review work: no provenance, no grant, and gated by auto_queue_verify_* like any other automatic review' },
+    { line: 771, manual: true, present: true, why: 'documents:regenerateSection — the Regenerate button' },
+    { line: 962, manual: true, present: true, why: 'ai:tailor — Tailor / Generate, likewise' },
+    { line: 982, manual: false, why: 'ai:autoTailor — the same sweep\'s regeneration loop. Automatic for both halves of the misclassification' },
+    { line: 1017, manual: true, present: true, why: 'tailor:quickApply — Quick Apply, which has NO direct call at all' }
   ],
   'electron/aiQueue.ts': [
     { line: 927, manual: false, why: 'processor: generation finished, chain the review' },
@@ -335,10 +335,10 @@ it('leaves the ungated type with no automatic producer at all', () => {
     // about who may call them.
     const granted = sites.filter((s) => s.present)
     expect(granted.map((s) => `${s.where}:${s.line}`).sort()).toEqual([
-      'electron/main.ts:1010',
-      'electron/main.ts:723',
-      'electron/main.ts:764',
-      'electron/main.ts:955'
+      'electron/main.ts:1017',
+      'electron/main.ts:730',
+      'electron/main.ts:771',
+      'electron/main.ts:962'
     ])
     for (const site of granted) {
       const entry = INVENTORY[site.where]?.find((e) => e.line === site.line)
@@ -385,7 +385,7 @@ it('leaves the ungated type with no automatic producer at all', () => {
         `${channel} must still be registered — the sweep needs a channel of its own`
       ).toBe(true)
     }
-    const sweepRows = ['electron/main.ts:746', 'electron/main.ts:975']
+    const sweepRows = ['electron/main.ts:753', 'electron/main.ts:982']
     for (const at of sweepRows) {
       const [where, line] = at.split(':')
       const site = sites.find((s) => s.where === where && s.line === Number(line))
@@ -397,7 +397,7 @@ it('leaves the ungated type with no automatic producer at all', () => {
     // (the four `present` sites above) plus exactly these two.
     expect(
       sites.filter((s) => s.where === 'electron/main.ts').map((s) => s.line).sort((a, b) => a - b)
-    ).toEqual([723, 746, 764, 955, 975, 1010])
+    ).toEqual([730, 753, 771, 962, 982, 1017])
   })
 
   it('never lets the refused-lane handoff inherit a grant', () => {
@@ -1106,8 +1106,8 @@ it('agrees with the tree, producer for producer and fan-out included', () => {
       'electron/docsAutoQueue.ts:333',
       'electron/fitAutoScore.ts:191',
       'electron/fitScorer.ts:137',
-      'electron/main.ts:746',
-      'electron/main.ts:975'
+      'electron/main.ts:753',
+      'electron/main.ts:982'
     ])
 
     const src = readFileSync('electron/aiQueue.ts', 'utf8')
