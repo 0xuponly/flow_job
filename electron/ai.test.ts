@@ -280,6 +280,78 @@ describe('scoreJobFit error passthrough', () => {
   })
 })
 
+describe('scoreJobFit career intent in the prompt', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
+    resetModelHealth()
+  })
+
+  const stubOneModel = () =>
+    vi.spyOn(database, 'listApiModels').mockReturnValue([
+      { id: 'a', name: 'a', enabled: true, base_url: 'https://example.invalid', model: 'm1', api_key: 'k' } as any
+    ])
+
+  const okFetch = () => {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify({
+      choices: [{ message: { content: '{"score": 0.7, "rationale": "Solid.", "matched_skills": [], "missing_skills": [], "experience_years_match": null}' } }]
+    }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    return fetchMock
+  }
+
+  const sentPrompt = (fetchMock: ReturnType<typeof okFetch>, call: number) =>
+    JSON.parse((fetchMock.mock.calls[call][1] as RequestInit).body as string)
+
+  it('weighs the stated target titles and salary floor', async () => {
+    stubOneModel()
+    const fetchMock = okFetch()
+
+    await scoreJobFit({
+      title: 'Senior Engineer',
+      description: 'JD',
+      requirements: null,
+      baseCv: 'CV',
+      salaryRange: '$120,000 - $150,000',
+      goals: { targetTitles: ['Staff Engineer'], salaryFloor: 100000, salaryCurrency: 'USD' }
+    })
+
+    const body = sentPrompt(fetchMock, 0)
+    expect(body.messages[1].content).toContain('Staff Engineer')
+    expect(body.messages[1].content).toContain('$120,000 - $150,000')
+    expect(body.messages[0].content).toContain('CANDIDATE GOALS')
+  })
+
+  it('sends no goals section when the user has stated none', async () => {
+    stubOneModel()
+    const fetchMock = okFetch()
+
+    await scoreJobFit({
+      title: 'Senior Engineer',
+      description: 'JD',
+      requirements: null,
+      baseCv: 'CV',
+      salaryRange: '$120,000 - $150,000'
+    })
+    await scoreJobFit({
+      title: 'Senior Engineer',
+      description: 'JD',
+      requirements: null,
+      baseCv: 'CV',
+      salaryRange: '$120,000 - $150,000',
+      goals: { targetTitles: [], salaryFloor: 0, salaryCurrency: 'USD' }
+    })
+
+    const omitted = sentPrompt(fetchMock, 0)
+    const empty = sentPrompt(fetchMock, 1)
+    // No signal at all -> no section, and the prompt is byte-identical
+    // to the one sent when `goals` is absent entirely.
+    expect(omitted.messages[0].content).not.toContain('CANDIDATE GOALS')
+    expect(omitted.messages[1].content).not.toContain('CANDIDATE GOALS')
+    expect(empty.messages[0].content).toBe(omitted.messages[0].content)
+    expect(empty.messages[1].content).toBe(omitted.messages[1].content)
+  })
+})
+
 describe('callAI model pool hygiene', () => {
   beforeEach(() => {
     vi.restoreAllMocks()

@@ -2563,9 +2563,32 @@ export async function scoreJobFit(input: {
   requirements: string | null
   location?: string | null
   baseCv: string
+  /** The posting's normalized annual pay, when it stated one. */
+  salaryRange?: string | null
+  /** The user's stated intent; absent/empty leaves the prompt unchanged. */
+  goals?: { targetTitles: string[]; salaryFloor: number; salaryCurrency: string }
 }, signal?: AbortSignal, opts?: AiCallOptions): Promise<JobFitResult> {
   const cvEduLevel = extractEducationLevel(input.baseCv)
   const cvYears = extractYearsExperience(input.baseCv)
+
+  // Only a real signal earns the goals sections. An empty intent has to
+  // leave the prompt byte-identical to the pre-intent one, so the model
+  // sees no "goals" framing it could over-index on.
+  const targetTitles = input.goals?.targetTitles ?? []
+  const salaryFloor = input.goals?.salaryFloor ?? 0
+  const salaryCurrency = input.goals?.salaryCurrency ?? ''
+  const hasGoals = targetTitles.length > 0 || salaryFloor > 0
+  const goalsRules = hasGoals ? `
+CANDIDATE GOALS (when provided):
+- Weigh these AFTER the must-have requirements: a role that is a credible next step toward the target titles, at or near the pay floor, is a better match for THIS candidate than one that is not.
+- A role clearly outside the target titles or clearly below the pay floor should score lower - but do not turn a strong match into a poor one on pay alone when the posting states no salary.
+` : ''
+  const goalsContext = hasGoals ? `CANDIDATE GOALS:
+- Target roles: ${targetTitles.join(', ') || '(not stated)'}
+- Salary floor: ${salaryFloor > 0 ? `${salaryCurrency} ${salaryFloor.toLocaleString('en-US')}/year` : '(not stated)'}
+- Posting salary: ${input.salaryRange || '(not stated)'}
+
+` : ''
 
   // The fallback returned when the LLM call fails. The error message is
   // captured so callers can surface it on the job row and the user can tell
@@ -2602,7 +2625,7 @@ RULES (these override anything else):
 - Do NOT penalize a candidate for not meeting an exact degree requirement if their equivalent professional experience clearly compensates.
 - A job with a "5+ years" requirement does not automatically disqualify a candidate with 3 years of directly relevant, senior-level experience.
 - Be honest. If the job is senior/staff level and the candidate is junior, the score should reflect that.
-
+${goalsRules}
 OUTPUT: a single JSON object, no markdown, no commentary:
 {"score": <0.0-1.0>, "rationale": "<one short sentence, <= 30 words, explaining the score>", "matched_skills": ["<short skill>", ...], "missing_skills": ["<short skill>", ...], "experience_years_match": <true | false | null>}
 
@@ -2617,7 +2640,7 @@ ${input.description || '(none)'}
 JOB REQUIREMENTS:
 ${input.requirements || '(none)'}
 
-CANDIDATE BASE CV:
+${goalsContext}CANDIDATE BASE CV:
 ${input.baseCv}
 
 PARSED CONTEXT (hints only — verify against the CV above):

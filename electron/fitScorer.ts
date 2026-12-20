@@ -18,6 +18,7 @@ import { BrowserWindow } from 'electron'
 import { log } from './logger'
 import * as db from './database'
 import { scoreJobFit, ProviderCapError, ProviderCooldownError, type AiCallOptions } from './ai'
+import { floorCurrencyFor, parseTargetTitles } from './careerIntent'
 import { enqueue } from './aiQueue'
 import {
   autoDocQueueEligible,
@@ -265,7 +266,13 @@ export async function scoreOneJobInBackground(
       description: job.description,
       requirements: job.requirements,
       location: job.location,
-      baseCv
+      baseCv,
+      salaryRange: job.salary_range,
+      goals: {
+        targetTitles: parseTargetTitles(settings.target_titles ?? ''),
+        salaryFloor: settings.salary_floor ?? 0,
+        salaryCurrency: floorCurrencyFor(settings)
+      }
     }, undefined, opts)
     if (fit.source === 'heuristic') {
       // Don't pretend a heuristic fallback is a real fit score.
