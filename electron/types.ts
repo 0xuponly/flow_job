@@ -348,6 +348,16 @@ export interface Settings {
   /** ISO 4217 code the floor is stated in. Empty = the user's country's currency. */
   salary_currency: string
   /**
+   * How many days old a posting may be before AUTOMATIC tailoring skips it.
+   *
+   * 0 turns the gate off. Only a posting with a real `date_posted` that is
+   * clearly old is refused - a posting with no date has no evidence of age,
+   * so it always stays eligible. Manual presses are never gated. Read by the
+   * shared `autoDocQueueEligible` predicate (electron/docAutoQueue.ts);
+   * normalised on load to a whole number in [0, 365], default 30.
+   */
+  stale_posting_days: number
+  /**
    * How many automatic rebuilds ONE document may receive.
    *
    * A document whose AI review scores below PASSING_REVIEW_SCORE is

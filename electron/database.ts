@@ -217,6 +217,10 @@ function defaultStore(): Store {
       target_titles: '',
       salary_floor: 0,
       salary_currency: '',
+      // Posting-age gate for automatic tailoring, in days. 0 = off. A store
+      // written before the key existed resolves to this same value in the
+      // normaliser below - a missing key must not read as "off".
+      stale_posting_days: 30,
       // How many automatic rebuilds one document gets (Settings >
       // Auto-queue). A store that predates the key falls back to the
       // documented default; see the normaliser in loadStore.
@@ -503,6 +507,21 @@ export function loadStore(): Store {
       !/^[A-Z]{3}$/.test(store.settings.salary_currency)
     ) {
       store.settings.salary_currency = ''
+    }
+    // Posting-age gate for automatic tailoring. 0 is a legitimate "off",
+    // so it survives; unreadable resolves to the default rather than to 0,
+    // because a missing key must not silently re-enable old work. A
+    // negative number is unreadable too, not a second spelling of "off" -
+    // clamping it to 0 would turn the gate off, the one direction a
+    // corrupt value must never take.
+    if (
+      typeof store.settings.stale_posting_days !== 'number' ||
+      !Number.isFinite(store.settings.stale_posting_days) ||
+      store.settings.stale_posting_days < 0
+    ) {
+      store.settings.stale_posting_days = 30
+    } else {
+      store.settings.stale_posting_days = Math.min(365, Math.round(store.settings.stale_posting_days))
     }
     // The automatic-rebuild budget per document. Same stance as the
     // provider call cap below: "unreadable" must never mean "unbounded"

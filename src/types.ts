@@ -189,6 +189,9 @@ export interface Settings {
   salary_floor: number
   // ISO 4217 code for salary_floor; empty = the user's country's currency.
   salary_currency: string
+  // How many days old a posting may be before AUTOMATIC tailoring skips it;
+  // 0 = off. Mirrors the main process, which owns the default and clamping.
+  stale_posting_days: number
   /**
    * How many automatic rebuilds ONE document may receive before the app
    * stops retrying it on its own (Settings > Auto-queue). 0 turns the

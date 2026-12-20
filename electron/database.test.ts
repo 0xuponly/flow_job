@@ -736,6 +736,79 @@ describe('career intent settings', () => {
   })
 })
 
+describe('stale posting limit (stale_posting_days)', () => {
+  // The posting-age gate for AUTOMATIC tailoring. 30 days is the default a
+  // store written before the key existed resolves to, so an upgrade starts
+  // skipping clearly old postings instead of silently keeping the old
+  // "everything is fresh" behaviour.
+  it('defaults to 30 days', () => {
+    expect(getSettings().stale_posting_days).toBe(30)
+  })
+
+  it('round-trips a user-set limit', () => {
+    updateSettings({ stale_posting_days: 14 })
+    expect(getSettings().stale_posting_days).toBe(14)
+  })
+
+  it('keeps 0, the explicit "off"', async () => {
+    // 0 is a legitimate choice (never stale), not an unreadable value: the
+    // normaliser must not "help" by putting the default back.
+    updateSettings({ stale_posting_days: 0 })
+    await flush()
+    reloadStore()
+    expect(getSettings().stale_posting_days).toBe(0)
+  })
+
+  it('normalises a negative value to the default, not to off', async () => {
+    // A negative limit is nonsense, and clamping it to 0 would quietly turn
+    // the gate OFF - the one direction a corrupt value must never take.
+    updateSettings({ stale_posting_days: -5 })
+    await flush()
+    reloadStore()
+    expect(getSettings().stale_posting_days).toBe(30)
+  })
+
+  it.each([NaN, Infinity, -Infinity])('normalises a non-finite value (%s) to the default', async (value) => {
+    updateSettings({ stale_posting_days: value })
+    await flush()
+    reloadStore()
+    expect(getSettings().stale_posting_days).toBe(30)
+  })
+
+  it('drops a non-number to the default', async () => {
+    updateSettings({ stale_posting_days: '30' as never })
+    await flush()
+    reloadStore()
+    expect(getSettings().stale_posting_days).toBe(30)
+  })
+
+  it('clamps a huge value to a year', async () => {
+    updateSettings({ stale_posting_days: 10_000 })
+    await flush()
+    reloadStore()
+    expect(getSettings().stale_posting_days).toBe(365)
+  })
+
+  it('rounds a fractional value', async () => {
+    updateSettings({ stale_posting_days: 7.6 })
+    await flush()
+    reloadStore()
+    expect(getSettings().stale_posting_days).toBe(8)
+  })
+
+  it('backfills a store written before the key existed', async () => {
+    // updateSettings ignores `undefined`, so it cannot simulate a missing
+    // key: delete it from the live settings and persist that, which is
+    // exactly the shape of a pre-upgrade store.
+    const raw = getSettings() as unknown as Record<string, unknown>
+    delete raw.stale_posting_days
+    updateSettings({})
+    await flush()
+    reloadStore()
+    expect(getSettings().stale_posting_days).toBe(30)
+  })
+})
+
 describe('migrateLinkedInCompanyLocationV1', () => {
   it('splits the location out of a LinkedIn company imported before the og:title fix', () => {
     const { job } = createJob({
