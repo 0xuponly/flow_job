@@ -67,6 +67,52 @@ export interface OutcomeStats {
   bySalaryBand: Sample[]
 }
 
+/** What a pasted email says, in the form's own vocabulary. */
+export interface EmailPrefill {
+  kind: 'rejected' | 'interview' | 'offer' | null
+  note: string
+}
+
+/** The note keeps the opening of the email; the rest is not the form's job. */
+const PREFILL_NOTE_MAX = 200
+
+// ORDER IS THE HEURISTIC. A polite rejection often contains the word
+// "offer" ("unfortunately, we cannot offer you...") or "interview"
+// ("thank you for interviewing..."), so the rejection patterns are tried
+// first and win. Offer is next because an offer email can mention the
+// interview that preceded it. The patterns themselves are deliberately
+// small and deterministic: an LLM classifier is a later plan, and this one
+// is free, offline and testable.
+const REJECTION_RE = /unfortunately|not (moving|proceed)|other candidates|regret to inform/i
+const OFFER_RE = /offer|pleased to (offer|extend)/i
+const INTERVIEW_RE = /interview|schedule|availability|call with/i
+
+/**
+ * Read a pasted recruiter email into the record-response form.
+ *
+ * Whitespace is collapsed to one line before matching AND before slicing
+ * the note: a real email is wrapped and quoted, and a note that keeps the
+ * newlines would render as a multi-line blob in a one-line summary. The
+ * kind is matched on that same one-line text so a phrase split across a
+ * line break ("not\nmoving forward") still matches.
+ *
+ * No kind is guessed when nothing matches - the select keeps whatever the
+ * user had - but the note is still filled, because the email text is the
+ * context the user would otherwise have to retype.
+ */
+export function prefillFromEmail(text: string): EmailPrefill {
+  const oneLine = text.replace(/\s+/g, ' ').trim()
+  const note = oneLine.length > PREFILL_NOTE_MAX ? `${oneLine.slice(0, PREFILL_NOTE_MAX)}…` : oneLine
+  const kind = REJECTION_RE.test(oneLine)
+    ? 'rejected'
+    : OFFER_RE.test(oneLine)
+      ? 'offer'
+      : INTERVIEW_RE.test(oneLine)
+        ? 'interview'
+        : null
+  return { kind, note }
+}
+
 /** One applied job, already classified, before it is put in buckets. */
 interface Row {
   key: string

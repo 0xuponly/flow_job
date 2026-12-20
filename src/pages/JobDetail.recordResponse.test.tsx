@@ -259,4 +259,42 @@ describe('recording a response', () => {
     expect(screen.getByText(/Offer sent/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Record response' })).not.toBeInTheDocument()
   })
+
+  it('prefills the kind and the note from a pasted email', async () => {
+    installApi({})
+    renderDetail()
+    await openResponseModal()
+
+    // The email mentions "moving forward", so it reads as a rejection even
+    // though polite rejections often also contain "offer" or "interview".
+    fireEvent.change(screen.getByLabelText('Paste the email'), {
+      target: { value: 'Unfortunately, we are not moving forward. Thanks for your time.' }
+    })
+
+    expect((screen.getByLabelText('Response kind') as HTMLSelectElement).value).toBe('rejected')
+    expect((screen.getByLabelText('Response note') as HTMLTextAreaElement).value).toBe(
+      'Unfortunately, we are not moving forward. Thanks for your time.'
+    )
+  })
+
+  it('leaves the prefilled fields editable', async () => {
+    const recorder = recording()
+    installApi({ recordJobResponse: recorder.mock })
+    renderDetail()
+    await openResponseModal()
+
+    fireEvent.change(screen.getByLabelText('Paste the email'), {
+      target: { value: 'We are pleased to offer you the role.' }
+    })
+    expect((screen.getByLabelText('Response kind') as HTMLSelectElement).value).toBe('offer')
+
+    // The prefill is a starting point, not a lock: the user can correct
+    // both fields before saving.
+    fireEvent.change(screen.getByLabelText('Response kind'), { target: { value: 'interview' } })
+    fireEvent.change(screen.getByLabelText('Response note'), { target: { value: 'Edited by hand' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save response' }))
+
+    await waitFor(() => expect(recorder.mock).toHaveBeenCalled())
+    expect(recorder.last()).toMatchObject({ kind: 'interview', note: 'Edited by hand' })
+  })
 })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { computeOutcomeStats, MIN_SAMPLE, type Sample } from './outcomeStats'
+import { computeOutcomeStats, MIN_SAMPLE, prefillFromEmail, type Sample } from './outcomeStats'
 import type { Application, Interview, Job } from './types'
 
 function job(over: Partial<Job> = {}): Job {
@@ -120,5 +120,67 @@ describe('computeOutcomeStats', () => {
     ]
     const s = computeOutcomeStats(jobs, [], [])
     expect(s.bySalaryBand.map((b) => b.key).sort()).toEqual(['100-150k', '150-200k', '200k+', '<100k'])
+  })
+})
+
+describe('prefillFromEmail', () => {
+  it('reads an offer', () => {
+    expect(prefillFromEmail('We are pleased to offer you the position.').kind).toBe('offer')
+  })
+
+  it('reads an interview invitation from any of its cues', () => {
+    expect(prefillFromEmail('Could we schedule a call with the team?').kind).toBe('interview')
+    expect(prefillFromEmail('Your interview is confirmed for Tuesday.').kind).toBe('interview')
+    expect(prefillFromEmail('What is your availability next week?').kind).toBe('interview')
+  })
+
+  it('reads a rejection', () => {
+    expect(prefillFromEmail('Unfortunately, the role has been filled.').kind).toBe('rejected')
+    expect(prefillFromEmail('We are not moving forward with your application.').kind).toBe('rejected')
+    expect(prefillFromEmail('We decided to proceed with other candidates.').kind).toBe('rejected')
+    expect(prefillFromEmail('We regret to inform you that...').kind).toBe('rejected')
+  })
+
+  it('reads a rejection that also mentions an offer as a rejection', () => {
+    // "offer" is inside the sentence, but the answer is still no. Rejection
+    // patterns are tried first for exactly this email.
+    expect(prefillFromEmail('Unfortunately, we cannot offer you the job.').kind).toBe('rejected')
+  })
+
+  it('reads a rejection that also mentions an interview as a rejection', () => {
+    // "Thank you for interviewing" would otherwise match the interview cue.
+    expect(
+      prefillFromEmail('Thank you for interviewing with us. Unfortunately we chose another candidate.').kind
+    ).toBe('rejected')
+  })
+
+  it('still prefers an offer over an interview when both are mentioned', () => {
+    // "offer" wins over "interview" - the final answer is the better news.
+    expect(prefillFromEmail('After your interview we are pleased to offer you the role.').kind).toBe('offer')
+  })
+
+  it('leaves the kind unset when nothing matches', () => {
+    expect(prefillFromEmail('Thanks for applying. We will be in touch.').kind).toBeNull()
+  })
+
+  it('keeps the context as a one-line note even when the kind is unset', () => {
+    expect(prefillFromEmail('  Thanks for\n\n applying.  ').note).toBe('Thanks for applying.')
+  })
+
+  it('caps the note at the first 200 characters with an ellipsis', () => {
+    const body = 'x'.repeat(300)
+    const r = prefillFromEmail(`Dear candidate,\n\n${body}`)
+    const collapsed = `Dear candidate, ${body}`
+    expect(r.note.slice(0, 200)).toBe(collapsed.slice(0, 200))
+    expect(r.note.endsWith('…')).toBe(true)
+  })
+
+  it('does not add an ellipsis to a note that fits', () => {
+    expect(prefillFromEmail('Short and sweet.').note).toBe('Short and sweet.')
+  })
+
+  it('returns an empty result for empty input', () => {
+    expect(prefillFromEmail('')).toEqual({ kind: null, note: '' })
+    expect(prefillFromEmail('  \n\t ')).toEqual({ kind: null, note: '' })
   })
 })

@@ -12,6 +12,7 @@ import type { Application, Document, Job, JobStatus, KeywordCategory, KeywordRes
 import { AUTO_REGEN_MIN_FIT, PASSING_REVIEW_SCORE, STATUS_COLORS, STATUS_LABELS } from '../types'
 import { EMPLOYMENT_TYPES, EMPLOYMENT_TYPE_LABELS, WORK_MODES, formatEmploymentType } from '../employmentType'
 import { enqueueFitRecompute, isJobInFitQueue } from '../fitQueue'
+import { prefillFromEmail } from '../outcomeStats'
 import { toastErrorSummary, errorText } from '../aiErrorSummary'
 import { jobContext, openNotificationCenter, recordNotification, reportFailure } from '../notifications/record'
 import { formatJobDate } from '../utils'
@@ -123,6 +124,9 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
   const [responseKind, setResponseKind] = useState<ResponseKind>('screen')
   const [responseDate, setResponseDate] = useState(localDateValue(new Date()))
   const [responseNote, setResponseNote] = useState('')
+  // The pasted email is kept only so the textarea stays a textarea (the user
+  // can fix a typo); the form's real state is the kind and note it seeds.
+  const [pastedEmail, setPastedEmail] = useState('')
   // The interview's own clock, separate from the response date: the answer
   // arrives today, the interview may be next week.
   const [interviewAt, setInterviewAt] = useState(defaultInterviewTime())
@@ -720,7 +724,19 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
     setResponseDate(localDateValue(now))
     setResponseNote('')
     setInterviewAt(defaultInterviewTime())
+    setPastedEmail('')
     setShowResponse(true)
+  }
+
+  // Paste-to-prefill: the email seeds the kind and the note, and nothing
+  // more. It is not a lock - the select and the note stay ordinary inputs,
+  // and the last edit (by the user or by a re-paste) wins. A text with no
+  // recognizable kind leaves the select alone rather than guessing 'screen'.
+  function handleEmailChange(text: string) {
+    setPastedEmail(text)
+    const prefill = prefillFromEmail(text)
+    if (prefill.kind) setResponseKind(prefill.kind)
+    setResponseNote(prefill.note)
   }
 
   async function handleRecordResponse() {
@@ -1673,6 +1689,16 @@ export default function JobDetail({ job, onBack, onUpdate, onDelete, filteredJob
           </>
         }
       >
+        <div className="form-group">
+          <label>Paste the email</label>
+          <textarea
+            aria-label="Paste the email"
+            rows={4}
+            value={pastedEmail}
+            onChange={(e) => handleEmailChange(e.target.value)}
+            placeholder="Paste a recruiter email to fill the response and note (optional)"
+          />
+        </div>
         <div className="form-group">
           <label>Response</label>
           <select
