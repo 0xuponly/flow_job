@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseTargetTitles, parseAnnualSalaryRange, salaryFloorVerdict } from './careerIntent'
+import { floorCurrencyFor, parseTargetTitles, parseAnnualSalaryRange, salaryFloorVerdict } from './careerIntent'
 
 describe('parseTargetTitles', () => {
   it('splits lines and commas, trims, dedupes case-insensitively', () => {
@@ -96,5 +96,17 @@ describe('salaryFloorVerdict', () => {
   })
   it('is unknown when the floor currency was never resolved', () => {
     expect(salaryFloorVerdict('$90,000 - $110,000', 100000, '')).toBe('unknown')
+  })
+})
+
+describe('floorCurrencyFor', () => {
+  it('uses the explicit code when set', () => {
+    expect(floorCurrencyFor({ salary_currency: 'USD', user_country: 'Canada' })).toBe('USD')
+  })
+  it("falls back to the user's country currency", () => {
+    expect(floorCurrencyFor({ salary_currency: '', user_country: 'Canada' })).toBe('CAD')
+  })
+  it('falls back to USD when the country is unknown', () => {
+    expect(floorCurrencyFor({ salary_currency: '', user_country: '' })).toBe('USD')
   })
 })

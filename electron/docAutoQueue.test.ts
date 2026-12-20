@@ -97,6 +97,25 @@ describe('autoDocQueueEligible', () => {
     expect(autoDocQueueEligible(job(), settings(), [])).toBe(true)
   })
 
+  describe('the salary floor', () => {
+    // The floor is an INTENT gate on unattended spend: a role that cannot
+    // reach it is not worth tailoring by itself. Only an explicit "below"
+    // refuses - see salaryFloorVerdict.
+    it('refuses a job whose stated salary cannot reach the floor', () => {
+      const j = job({ salary_range: '$40,000 - $60,000' })
+      expect(autoDocQueueEligible(j, settings({ salary_floor: 100000, salary_currency: 'USD' }), [])).toBe(false)
+    })
+
+    it('keeps a job with no salary, or another currency, eligible', () => {
+      expect(autoDocQueueEligible(job({ salary_range: null }), settings({ salary_floor: 100000 }), [])).toBe(true)
+      expect(autoDocQueueEligible(job({ salary_range: '€90,000 - €110,000' }), settings({ salary_floor: 100000, salary_currency: 'USD' }), [])).toBe(true)
+    })
+
+    it('a floor of 0 changes nothing', () => {
+      expect(autoDocQueueEligible(job({ salary_range: '$10,000' }), settings({ salary_floor: 0 }), [])).toBe(true)
+    })
+  })
+
   describe('requireConfiguredBaseCv', () => {
     it('is off by default, so the fit-landing trigger keeps its behaviour', () => {
       // The trigger is structurally unreachable with no base CV, so asking

@@ -368,6 +368,18 @@ describe('the sweep refuses jobs the fit-landing trigger would refuse', () => {
     expect(getAIQueue()).toHaveLength(0)
   })
 
+  it('a job whose salary cannot reach the floor gets nothing, while an unknown salary stays', () => {
+    // The floor is an intent gate on unattended spend, and only an
+    // explicit "below" refuses: a posting with no salary is not evidence
+    // the role pays too little.
+    updateSettings({ salary_floor: 100000, salary_currency: 'USD' })
+    const below = eligibleJob({ salary_range: '$40,000 - $60,000' })
+    const unknown = eligibleJob({ salary_range: null })
+    expect(runDocsAutoQueueBacklog()).toBe(2)
+    expect(typesFor(below.id)).toEqual([])
+    expect(typesFor(unknown.id)).toEqual(['generate_cover_letter', 'generate_cv'])
+  })
+
   it('MAGNITUDE: 200 tracked jobs that are not eligible queue no work at all', () => {
     // The number that matters. Before the gate this was 400 tailoring
     // calls on the next launch — for jobs with no score, which the scan

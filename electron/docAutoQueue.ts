@@ -1,4 +1,5 @@
 import { AUTO_REVIVE_COOLDOWN_MS, AUTO_REVIVE_MAX, PASSING_REVIEW_SCORE } from './types'
+import { floorCurrencyFor, salaryFloorVerdict } from './careerIntent'
 import type { AIQueueItem, Document, Job, Settings } from './types'
 
 /**
@@ -89,6 +90,25 @@ export function autoDocQueueEligible(
 
   const minFit = settings.auto_doc_min_fit ?? 40
   if (job.score * 100 < minFit) return false
+
+  // The salary floor is an INTENT gate on unattended spend, not a
+  // capability one: a role that cannot reach the floor is not worth
+  // tailoring by itself. Only an explicit "below" refuses - a posting
+  // with no salary, or one in a currency we cannot convert (there is no
+  // FX table, only country->currency labels), stays eligible. A person
+  // pressing Tailor is never gated; this predicate has only automatic
+  // producers.
+  if (
+    (settings.salary_floor ?? 0) > 0 &&
+    salaryFloorVerdict(
+      job.salary_range,
+      settings.salary_floor,
+      floorCurrencyFor(settings),
+      job.location
+    ) === 'below'
+  ) {
+    return false
+  }
 
   const shippable = docs.length > 0 && docs.every((d) => (d.verification_score ?? 0) >= PASSING_REVIEW_SCORE)
   return !shippable

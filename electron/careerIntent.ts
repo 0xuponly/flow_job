@@ -230,3 +230,15 @@ export function salaryFloorVerdict(
   if (jobCurrency !== floorCode) return 'currency-mismatch'
   return parsed.max < floor ? 'below' : 'meets'
 }
+
+/**
+ * The currency the salary floor is stated in: the explicit code when the
+ * user set one, else their country's currency, else USD. Callers must
+ * resolve this before `salaryFloorVerdict` - an empty code there means
+ * "unknown" and never gates.
+ */
+export function floorCurrencyFor(settings: { salary_currency: string; user_country: string }): string {
+  if (settings.salary_currency) return settings.salary_currency
+  const country = canonicalizeCountry(settings.user_country || '')
+  return (country && COUNTRY_TO_CURRENCY[country]) || 'USD'
+}
